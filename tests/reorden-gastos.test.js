@@ -7,6 +7,7 @@ import { JSDOM } from 'jsdom';
 import { esPagado, normalizarCategoria } from '../js/calculos/nucleo.js';
 import { coincideId } from '../js/utils/id.js';
 import { formatARS } from '../js/utils/formato.js';
+import { formatearFechaCorta, obtenerFechaCreacionGasto } from '../js/utils/fechas.js';
 import { delegar } from '../js/dom/delegacion.js';
 import { replicarOrdenGastosHaciaAdelante } from '../js/negocio/orden-gastos.js';
 
@@ -602,7 +603,7 @@ describe('fila de gasto arrastrable: los botones se pueden tocar', () => {
 
         const fabrica = new Function(
             'document', 'escapeHTML', 'esPagado', 'normalizarCategoria',
-            'tieneRollover', 'formatARS',
+            'tieneRollover', 'formatARS', 'formatearFechaCorta', 'obtenerFechaCreacionGasto',
             `'use strict';
              ${extraerDeclaracion('dragGastosRegistrado')}
              ${extraerFuncion('escapeHTML')}
@@ -612,7 +613,8 @@ describe('fila de gasto arrastrable: los botones se pueden tocar', () => {
         );
 
         const api = fabrica(
-            ventana.document, undefined, esPagado, normalizarCategoria, tieneRollover, formatARS
+            ventana.document, undefined, esPagado, normalizarCategoria, tieneRollover, formatARS,
+            formatearFechaCorta, obtenerFechaCreacionGasto
         );
         crearItemGasto = api.crearItemGasto;
         configurarDragDropGastos = api.configurarDragDropGastos;
@@ -719,6 +721,7 @@ describe('drag & drop: una sola registración de listeners por contenedor', () =
         const fabrica = new Function(
             'document', 'escapeHTML', 'esPagado', 'normalizarCategoria',
             'tieneRollover', 'formatARS', 'moverGastoArrastrado',
+            'formatearFechaCorta', 'obtenerFechaCreacionGasto',
             `'use strict';
              ${extraerDeclaracion('dragGastosRegistrado')}
              ${extraerFuncion('escapeHTML')}
@@ -730,7 +733,8 @@ describe('drag & drop: una sola registración de listeners por contenedor', () =
         moverGastoArrastrado = vi.fn();
         const api = fabrica(
             ventana.document, undefined, esPagado, normalizarCategoria,
-            tieneRollover, formatARS, moverGastoArrastrado
+            tieneRollover, formatARS, moverGastoArrastrado,
+            formatearFechaCorta, obtenerFechaCreacionGasto
         );
         crearItemGasto = api.crearItemGasto;
         configurarDragDropGastos = api.configurarDragDropGastos;
@@ -1338,6 +1342,7 @@ describe('renderizarListaGastos: un fallo deja el DOM anterior intacto', () => {
             'document', 'gastosExpandidos', 'delegar',
             'moverGastoArrastrado', 'formatARS',
             'esPagado', 'normalizarCategoria', 'tieneRollover',
+            'formatearFechaCorta', 'obtenerFechaCreacionGasto',
             ...['toggleGastosCategoria', 'toggleMenuGasto', 'subirGastoAlPrincipio',
                 'bajarGastoAlFinal', 'subirGastoUnLugar', 'bajarGastoUnLugar',
                 'togglePagoGasto', 'editarGasto', 'eliminarGasto', 'desestimarGasto',
@@ -1355,6 +1360,7 @@ describe('renderizarListaGastos: un fallo deja el DOM anterior intacto', () => {
             espia(),
             (n) => formato.actual(n),
             esPagado, normalizarCategoria, tieneRollover,
+            formatearFechaCorta, obtenerFechaCreacionGasto,
             espia(), espia(), espia(), espia(), espia(), espia(),
             espia(), espia(), espia(), espia(), espia(), espia(), espia()
         );

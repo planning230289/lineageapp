@@ -6,6 +6,8 @@ import * as acorn from 'acorn';
 import { JSDOM } from 'jsdom';
 import { esPagado, normalizarCategoria } from '../js/calculos/nucleo.js';
 import { formatARS } from '../js/utils/formato.js';
+import { formatearFechaCorta, obtenerFechaCreacionGasto } from '../js/utils/fechas.js';
+import { delegar } from '../js/dom/delegacion.js';
 
 /* =========================================================
    TEST DE RALLO: creaItemGasto de js/app.js ejecutado de verdad
@@ -173,6 +175,8 @@ describe('crearItemGasto: código real ejecutado en modo estricto', () => {
             'normalizarCategoria',
             'tieneRollover',
             'formatARS',
+            'formatearFechaCorta',
+            'obtenerFechaCreacionGasto',
             `'use strict';
              ${srcEscape}
              ${srcCrear}
@@ -187,7 +191,9 @@ describe('crearItemGasto: código real ejecutado en modo estricto', () => {
             esPagado,
             normalizarCategoria,
             tieneRollover,
-            formatARS
+            formatARS,
+            formatearFechaCorta,
+            obtenerFechaCreacionGasto
         );
     });
 
@@ -381,6 +387,78 @@ describe('crearItemGasto: código real ejecutado en modo estricto', () => {
         expect(itemBlanco.querySelector('[data-accion="editar-plan-cuotas"]')).toBeNull();
         expect(itemBlanco.querySelector('[data-accion="editar-cuota"]')).not.toBeNull();
     });
+
+    it('muestra la fecha corta junto a la categoría cuando el gasto tiene fechaCreacion o id timestamp', () => {
+        const itemConFecha = crearItemGasto(gastoBase({
+            fechaCreacion: '2026-12-01T15:00:00.000Z'
+        }));
+        expect(itemConFecha.textContent).toContain('Fijo · 01/12/2026');
+
+        const itemConIdTs = crearItemGasto(gastoBase({
+            id: '1761000000000-a1b2c3d4'
+        }));
+        const esperadoIdTs = formatearFechaCorta(1761000000000);
+        expect(itemConIdTs.textContent).toContain(`Fijo · ${esperadoIdTs}`);
+    });
+
+    it('muestra solo la categoría cuando el gasto antiguo no tiene fechaCreacion ni id timestamp', () => {
+        const itemAntiguo = crearItemGasto(gastoBase({
+            id: 'gasto-sin-fecha'
+        }));
+        const pEtiqueta = itemAntiguo.querySelector('p.text-\\[10px\\]');
+        expect(pEtiqueta?.textContent).toBe('Fijo');
+    });
+});
+
+describe('tabla anual: meses como links navegables', () => {
+    it('renderiza cada mes como botón y navega al mes en gastos al hacer click', () => {
+        const dom = new JSDOM('<!doctype html><html><body><table><tbody id="tabla-anual-body"></tbody></table></body></html>');
+        const documento = dom.window.document;
+
+        const srcEscape = extraerFuncion('escapeHTML', 'declarada');
+        const srcIrA = extraerFuncion('irAMesGastosDesdeAnual', 'declarada');
+        const srcRender = extraerFuncion('renderizarTablaAnual', 'declarada');
+
+        const db = { mesActivo: '2026-01' };
+        const llamadas = { anio: null, guardado: 0, cuadricula: 0, tab: null };
+
+        const fabrica = new Function(
+            'document', 'db', 'delegar', 'calcularNetoMes', 'calcularGastosMes',
+            'formatARS', 'asegurarAnioEnSelect', 'guardarTodo', 'renderizarCuadriculaMeses', 'cambiarTab',
+            `'use strict';
+             ${srcEscape}
+             ${srcIrA}
+             ${srcRender}
+             return { renderizarTablaAnual };`
+        );
+
+        const { renderizarTablaAnual } = fabrica(
+            documento,
+            db,
+            delegar,
+            () => ({ neto: 100000 }),
+            () => ({ total: 40000 }),
+            formatARS,
+            (anio) => { llamadas.anio = anio; },
+            () => { llamadas.guardado += 1; },
+            () => { llamadas.cuadricula += 1; },
+            (tab) => { llamadas.tab = tab; }
+        );
+
+        renderizarTablaAnual(2026);
+
+        const btnMarzo = documento.querySelector('#tabla-anual-body button[data-accion="ir-a-mes-gastos"][data-id="2026-03"]');
+        expect(btnMarzo).not.toBeNull();
+        expect(btnMarzo.textContent).toBe('Marzo 2026');
+
+        btnMarzo.click();
+
+        expect(db.mesActivo).toBe('2026-03');
+        expect(llamadas.anio).toBe('2026');
+        expect(llamadas.guardado).toBe(1);
+        expect(llamadas.cuadricula).toBe(1);
+        expect(llamadas.tab).toBe('gastos');
+    });
 });
 
 /* =========================================================
@@ -404,7 +482,7 @@ describe('menú desplegable: ciclo abrir/cerrar con el código real', () => {
 
         const fabrica = new Function(
             'document', 'escapeHTML', 'esPagado', 'normalizarCategoria',
-            'tieneRollover', 'formatARS',
+            'tieneRollover', 'formatARS', 'formatearFechaCorta', 'obtenerFechaCreacionGasto',
             `'use strict';
              let gastoMenuAbiertoId = null;
              ${srcEscape}
@@ -422,7 +500,9 @@ describe('menú desplegable: ciclo abrir/cerrar con el código real', () => {
             esPagado,
             normalizarCategoria,
             tieneRollover,
-            formatARS
+            formatARS,
+            formatearFechaCorta,
+            obtenerFechaCreacionGasto
         );
     });
 

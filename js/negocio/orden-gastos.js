@@ -16,6 +16,7 @@
 
 import { aNumero, normalizarCategoria, normalizarTexto } from '../calculos/nucleo.js';
 import { parsearCuota } from '../version.js';
+import { obtenerFechaCreacionGasto } from '../utils/fechas.js';
 
 /** ¿Es un objeto plano (no null, no array)? */
 function esObjetoPlano(valor) {
@@ -156,16 +157,18 @@ export function replicarOrdenGastosHaciaAdelante(gastosPorMes, mesActual) {
 
 /**
  * Ordena in-place una lista de gastos dentro de cada categoría según
- * el criterio indicado ('monto-desc' | 'monto-asc' | 'az').
+ * el criterio indicado ('monto-desc' | 'monto-asc' | 'az' | 'fecha-desc').
  *
  * @param {Array<Object>} lista Lista de gastos de un mes
- * @param {'monto-desc'|'monto-asc'|'az'} [criterio='monto-desc'] Criterio de ordenamiento
+ * @param {'monto-desc'|'monto-asc'|'az'|'fecha-desc'} [criterio='monto-desc'] Criterio de ordenamiento
  * @returns {boolean} true si el orden de la lista cambió efectivamente
  */
 export function ordenarGastosPorCriterio(lista, criterio = 'monto-desc') {
     if (!Array.isArray(lista) || lista.length < 2) return false;
 
-    const modo = (criterio === 'monto-asc' || criterio === 'az') ? criterio : 'monto-desc';
+    const modo = (criterio === 'monto-asc' || criterio === 'az' || criterio === 'fecha-desc')
+        ? criterio
+        : 'monto-desc';
     const nuevaLista = lista.slice();
     const ranurasPorCategoria = new Map();
 
@@ -183,6 +186,7 @@ export function ordenarGastosPorCriterio(lista, criterio = 'monto-desc') {
             indiceOriginal: i,
             monto: aNumero(item.monto),
             concepto: normalizarTexto(item.concepto),
+            fechaTs: obtenerFechaCreacionGasto(item),
             item
         });
     }
@@ -204,6 +208,14 @@ export function ordenarGastosPorCriterio(lista, criterio = 'monto-desc') {
                 const cmpConcepto = compararConceptosNatural(a.concepto, b.concepto);
                 if (cmpConcepto !== 0) return cmpConcepto;
                 if (b.monto !== a.monto) return b.monto - a.monto;
+            } else if (modo === 'fecha-desc') {
+                const tieneA = a.fechaTs !== null;
+                const tieneB = b.fechaTs !== null;
+                if (tieneA && tieneB) {
+                    if (b.fechaTs !== a.fechaTs) return b.fechaTs - a.fechaTs;
+                } else if (tieneA !== tieneB) {
+                    return tieneA ? -1 : 1;
+                }
             }
             return a.indiceOriginal - b.indiceOriginal;
         });
@@ -228,7 +240,7 @@ export function ordenarGastosPorCriterio(lista, criterio = 'monto-desc') {
  *
  * @param {Object<string, Array<Object>>} gastosPorMes Mapa de listas de gastos por clave "YYYY-MM"
  * @param {string} mesActual Clave "YYYY-MM" del mes activo
- * @param {'monto-desc'|'monto-asc'|'az'} [criterio='monto-desc'] Criterio de ordenamiento
+ * @param {'monto-desc'|'monto-asc'|'az'|'fecha-desc'} [criterio='monto-desc'] Criterio de ordenamiento
  * @returns {{ cambioMesActual: boolean, mesesReordenados: number }}
  */
 export function ordenarYReplicarHaciaAdelante(gastosPorMes, mesActual, criterio = 'monto-desc') {

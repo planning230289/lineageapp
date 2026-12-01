@@ -357,5 +357,24 @@ describe('ordenarGastosPorCriterio y ordenarYReplicarHaciaAdelante', () => {
         expect(ordenarGastosPorCriterio(empateMontoAsc, 'monto-asc')).toBe(true);
         expect(empateMontoAsc.map(g => g.id)).toEqual(['c-3', 'c-11', 'f-2', 'f-10']);
     });
+
+    it('ordena por fecha-desc usando fechaCreacion o id timestamp y deja sin fecha al final manteniendo orden relativo', () => {
+        const lista = [
+            { id: 'sin-fecha-1', concepto: 'Viejo sin fecha A', categoria: 'Fijos', monto: 1000 },
+            { id: '1761000000000-abc', concepto: 'Por ID string', categoria: 'Fijos', monto: 2000 },
+            { id: 'sin-fecha-2', concepto: 'Viejo sin fecha B', categoria: 'Fijos', monto: 3000 },
+            { id: 'g-nuevo', concepto: 'Más reciente', categoria: 'Fijos', monto: 4000, fechaCreacion: '2026-12-01T10:00:00.000Z' },
+            { id: 1760000000000.45, concepto: 'Por ID legacy', categoria: 'Fijos', monto: 5000 }
+        ];
+
+        expect(ordenarGastosPorCriterio(lista, 'fecha-desc')).toBe(true);
+        expect(lista.map(g => g.id)).toEqual([
+            'g-nuevo',
+            '1761000000000-abc',
+            1760000000000.45,
+            'sin-fecha-1',
+            'sin-fecha-2'
+        ]);
+    });
 });
 

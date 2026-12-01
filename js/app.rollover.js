@@ -92,6 +92,9 @@ export function pasarGastoAlSiguiente(id) {
     if (gasto.grupoId !== undefined) {
         gastoMovido.grupoId = gasto.grupoId;
     }
+    if (gasto.fechaCreacion !== undefined) {
+        gastoMovido.fechaCreacion = gasto.fechaCreacion;
+    }
     db.gastos[mesSiguiente].push(gastoMovido);
 
     if (typeof window !== 'undefined' && window.guardarYRenderizar) {
@@ -152,6 +155,9 @@ export function pasarGastoAlAnterior(id) {
     if (gasto.grupoId !== undefined) {
         gastoMovido.grupoId = gasto.grupoId;
     }
+    if (gasto.fechaCreacion !== undefined) {
+        gastoMovido.fechaCreacion = gasto.fechaCreacion;
+    }
     db.gastos[mesAnterior].push(gastoMovido);
 
     if (typeof window !== 'undefined' && window.guardarYRenderizar) {
@@ -210,6 +216,9 @@ export function deshacerRollover(id) {
     };
     if (gasto.grupoId !== undefined) {
         gastoRestaurado.grupoId = gasto.grupoId;
+    }
+    if (gasto.fechaCreacion !== undefined) {
+        gastoRestaurado.fechaCreacion = gasto.fechaCreacion;
     }
     db.gastos[mesOrigen].push(gastoRestaurado);
 

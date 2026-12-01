@@ -24,7 +24,7 @@ import { mostrarNotificacion, notificarExito, notificarAdvertencia, notificarErr
 import { busEventos } from './core/eventos.js';
 import { SCHEMA_VERSION } from './version.js';
 import { suscribirAvisosPersistencia } from './core/avisos.js';
-import { generarMesesFuturos, obtenerNombreMes, obtenerMesSiguiente, obtenerMesAnterior } from './utils/fechas.js';
+import { generarMesesFuturos, obtenerNombreMes, obtenerMesSiguiente, obtenerMesAnterior, formatearFechaCorta, obtenerFechaCreacionGasto } from './utils/fechas.js';
 import { generarId, coincideId } from './utils/id.js';
 import {
     formatearTextoMoneda,
@@ -1085,7 +1085,8 @@ export function guardarGasto(e) {
             });
         }
     } else {
-        db.gastos[mesActual].push({ id: generarId(), concepto: conceptoInput, categoria, monto, pagado: false });
+        const fechaCreacion = new Date().toISOString();
+        db.gastos[mesActual].push({ id: generarId(), concepto: conceptoInput, categoria, monto, pagado: false, fechaCreacion });
         document.getElementById('form-gasto').reset();
 
         if (normalizarCategoria(categoria) === 'fijos') {
@@ -1097,7 +1098,7 @@ export function guardarGasto(e) {
                 if (idx >= 0) {
                     db.gastos[mVal][idx].monto = monto;
                 } else {
-                    db.gastos[mVal].push({ id: generarId(), concepto: conceptoInput, categoria: 'Fijos', monto, pagado: false });
+                    db.gastos[mVal].push({ id: generarId(), concepto: conceptoInput, categoria: 'Fijos', monto, pagado: false, fechaCreacion });
                 }
             });
         }
@@ -1151,7 +1152,7 @@ export function ejecutarRollOverDeudas() {
 
         // MUEVE: quitar del mes original y poner en el mes siguiente
         db.gastos[mesActual] = db.gastos[mesActual].filter(g => !coincideId(g.id, p.id));
-        db.gastos[mesSiguiente].push({
+        const gastoMovido = {
             id: p.id, // Conserva el mismo ID para trazabilidad
             concepto: p.concepto,
             categoria: p.categoria,
@@ -1160,7 +1161,11 @@ export function ejecutarRollOverDeudas() {
             origenMes: mesActual,
             cadenaOrigen: cadena,
             desestimado: p.desestimado || false
-        });
+        };
+        if (p.fechaCreacion !== undefined) {
+            gastoMovido.fechaCreacion = p.fechaCreacion;
+        }
+        db.gastos[mesSiguiente].push(gastoMovido);
         migrados++;
     });
 
@@ -1197,6 +1202,7 @@ function generarCuotasPlan({ mesInicio, conceptoBase, cuotaInicio = 1, totalCuot
     const grupoId = `plan-${slug(base)}-${generarId()}`;
     const resultado = { generadas: 0, omitidas: 0, grupoId };
     const listaMontos = Array.isArray(montos) ? montos : null;
+    const fechaCreacion = new Date().toISOString();
 
     for (let nro = cuotaInicio; nro <= totalCuotas; nro++) {
         const mesKey = mesDesplazado(mesInicio, nro - cuotaInicio);
@@ -1218,7 +1224,8 @@ function generarCuotasPlan({ mesInicio, conceptoBase, cuotaInicio = 1, totalCuot
             pagado: false,
             grupoId,
             cuotaNro: nro,
-            cuotaTotal: totalCuotas
+            cuotaTotal: totalCuotas,
+            fechaCreacion
         });
         resultado.generadas++;
     }
@@ -2354,6 +2361,8 @@ function renderizarListaGastos(gastosFiltrados, gasCalc) {
         const tieneGrupo = typeof g.grupoId === 'string' && g.grupoId.trim() !== '';
         const concepto = escapeHTML(g.concepto || 'Sin concepto');
         const etiqueta = esCuotas ? 'Cuota / Tarjeta' : (normalizarCategoria(g.categoria) === 'unicos' ? 'Único' : 'Fijo');
+        const fechaCorta = formatearFechaCorta(obtenerFechaCreacionGasto(g));
+        const etiquetaConFecha = fechaCorta ? `${etiqueta} · ${escapeHTML(fechaCorta)}` : etiqueta;
 
         // Cadena de trazabilidad: si tiene cadenaOrigen, mostrar la cadena completa
         const cadenaOrigen = (typeof g.cadenaOrigen === 'string' && g.cadenaOrigen.trim() !== '')
@@ -2383,7 +2392,7 @@ function renderizarListaGastos(gastosFiltrados, gasCalc) {
             <div class="flex justify-between items-center gap-2">
                 <div class="min-w-0 flex-1">
                     <p class="font-bold text-xs ${pagado || pasado || desestimado ? 'line-through text-gray-400' : 'text-gray-800'} truncate">${concepto}</p>
-                    <p class="text-[10px] text-gray-500">${etiqueta}</p>
+                    <p class="text-[10px] text-gray-500">${etiquetaConFecha}</p>
                     ${origenTxt}
                     ${pasadoTxt}
                     ${desestimadoTxt}
@@ -3033,7 +3042,8 @@ export function ordenarGastosMasivo(criterio = 'monto-desc') {
     const etiquetas = {
         'monto-desc': 'mayor a menor monto',
         'monto-asc': 'menor a mayor monto',
-        'az': 'orden alfabético (A–Z)'
+        'az': 'orden alfabético (A–Z)',
+        'fecha-desc': 'más recientes'
     };
     const etiqueta = etiquetas[criterio] || etiquetas['monto-desc'];
 
@@ -3374,9 +3384,24 @@ function renderizarListaPasivos(pasivos, saldoReal) {
 }
 
 // 5.B.9. Renderizar tabla anual
+function irAMesGastosDesdeAnual(mesKey) {
+    if (!mesKey || typeof mesKey !== 'string') return;
+    db.mesActivo = mesKey;
+    const anio = mesKey.split('-')[0];
+    if (anio) asegurarAnioEnSelect(anio);
+    guardarTodo();
+    renderizarCuadriculaMeses();
+    cambiarTab('gastos');
+}
+
 function renderizarTablaAnual(baseYear) {
     const tablaAnual = document.getElementById('tabla-anual-body');
     if (!tablaAnual) return;
+
+    delegar(tablaAnual, 'click', {
+        'ir-a-mes-gastos': (_el, mesKey) => irAMesGastosDesdeAnual(mesKey)
+    });
+
     tablaAnual.innerHTML = '';
     const mesesNombres = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 
@@ -3387,7 +3412,8 @@ function renderizarTablaAnual(baseYear) {
         const saldo = net - gasto.total;
         const tr = document.createElement('tr');
         tr.className = 'border-b border-gray-100';
-        tr.innerHTML = `<td class="py-2 font-medium">${mesesNombres[m-1]} ${baseYear}</td>
+        const etiquetaMes = `${escapeHTML(mesesNombres[m - 1])} ${escapeHTML(String(baseYear))}`;
+        tr.innerHTML = `<td class="py-2 font-medium"><button type="button" data-accion="ir-a-mes-gastos" data-id="${escapeHTML(key)}" class="text-left font-medium text-indigo-600 hover:text-indigo-800 hover:underline focus:outline-none cursor-pointer">${etiquetaMes}</button></td>
             <td class="py-2 text-right font-mono ${net >= 0 ? 'text-emerald-700' : 'text-rose-700'}">${formatARS(net)}</td>
             <td class="py-2 text-right font-mono ${gasto.total >= 0 ? 'text-emerald-700' : 'text-rose-700'}">${formatARS(gasto.total)}</td>
             <td class="py-2 text-right font-mono ${saldo >= 0 ? 'text-emerald-700' : 'text-rose-700'}">${formatARS(saldo)}</td>`;

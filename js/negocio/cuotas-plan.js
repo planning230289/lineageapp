@@ -384,7 +384,8 @@ export function planificarEdicionPlan({
                 pagado: false,
                 grupoId: String(grupoId),
                 cuotaNro: nro,
-                cuotaTotal: nuevoTotal
+                cuotaTotal: nuevoTotal,
+                fechaCreacion: new Date().toISOString()
             }
         });
     }
