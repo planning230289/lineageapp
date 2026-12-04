@@ -111,6 +111,60 @@ describe('generarXlsxGastos', () => {
         expect(sheet).toContain('<v>145000</v>');
     });
 
+    it('agrupa y ordena los gastos en bloques (1. Fijos -> 2. Únicos -> 3. Cuotas) con subtotales excluyendo desestimados', () => {
+        const gastos = [
+            { id: 1, concepto: 'Cuota Notebook', categoria: 'cuotas', monto: 40000, pagado: true },
+            { id: 2, concepto: 'Cuota Desestimada', categoria: 'cuotas', monto: 99999, pagado: false, desestimado: true },
+            { id: 3, concepto: 'Regalo', categoria: 'unicos', monto: 12000, pagado: false },
+            { id: 4, concepto: 'Alquiler', categoria: 'fijos', monto: 100000, pagado: true },
+            { id: 5, concepto: 'Expensas', categoria: 'fijos', monto: 25000, pagado: false },
+            { id: 6, concepto: 'Cuota Celular', categoria: 'cuotas', monto: 15000, pagado: false }
+        ];
+
+        const bytes = generarXlsxGastos({ mes: '2026-12', gastos });
+        const { 'xl/worksheets/sheet1.xml': sheet } = leerEntradasZipStore(bytes);
+
+        const posFijos = sheet.indexOf('1. Gastos Fijos');
+        const posUnicos = sheet.indexOf('2. Gastos Únicos');
+        const posCuotas = sheet.indexOf('3. Cuotas y Tarjetas');
+
+        expect(posFijos).toBeGreaterThan(-1);
+        expect(posUnicos).toBeGreaterThan(posFijos);
+        expect(posCuotas).toBeGreaterThan(posUnicos);
+
+        // Orden relativo preservado dentro de cada bloque
+        expect(sheet.indexOf('Alquiler')).toBeLessThan(sheet.indexOf('Expensas'));
+        expect(sheet.indexOf('Cuota Notebook')).toBeLessThan(sheet.indexOf('Cuota Celular'));
+
+        // Subtotales por bloque (excluyendo desestimados)
+        expect(sheet).toContain('Subtotal 1. Gastos Fijos');
+        expect(sheet).toContain('Subtotal 2. Gastos Únicos');
+        expect(sheet).toContain('Subtotal 3. Cuotas y Tarjetas');
+
+        expect(sheet).toMatch(/Subtotal 1\. Gastos Fijos<\/t><\/is><\/c><c r="F\d+" s="3" t="n"><v>125000<\/v>/);
+        expect(sheet).toMatch(/Subtotal 2\. Gastos Únicos<\/t><\/is><\/c><c r="F\d+" s="3" t="n"><v>12000<\/v>/);
+        expect(sheet).toMatch(/Subtotal 3\. Cuotas y Tarjetas<\/t><\/is><\/c><c r="F\d+" s="3" t="n"><v>55000<\/v>/);
+
+        // Total general: 125000 + 12000 + 55000 = 192000
+        expect(sheet).toMatch(/Total General \(2026-12\)<\/t><\/is><\/c><c r="F\d+" s="3" t="n"><v>192000<\/v>/);
+    });
+
+    it('no renderiza bloques sin gastos', () => {
+        const gastos = [
+            { id: 1, concepto: 'Supermercado', categoria: 'unicos', monto: 18000, pagado: true }
+        ];
+
+        const bytes = generarXlsxGastos({ mes: '2026-12', gastos });
+        const { 'xl/worksheets/sheet1.xml': sheet } = leerEntradasZipStore(bytes);
+
+        expect(sheet).not.toContain('1. Gastos Fijos');
+        expect(sheet).not.toContain('Subtotal 1. Gastos Fijos');
+        expect(sheet).toContain('2. Gastos Únicos');
+        expect(sheet).toContain('Subtotal 2. Gastos Únicos');
+        expect(sheet).not.toContain('3. Cuotas y Tarjetas');
+        expect(sheet).not.toContain('Subtotal 3. Cuotas y Tarjetas');
+    });
+
     it('incluye el filtro aplicado en el título y en el resumen', () => {
         const gastos = [
             { id: 1, concepto: 'Internet Fibra', categoria: 'fijos', monto: 30000, pagado: true }

@@ -16,6 +16,12 @@ const ETIQUETAS_CATEGORIA = {
     cuotas: 'Cuotas'
 };
 
+const BLOQUES_CATEGORIA = [
+    { clave: 'fijos', titulo: '1. Gastos Fijos' },
+    { clave: 'unicos', titulo: '2. Gastos Únicos' },
+    { clave: 'cuotas', titulo: '3. Cuotas y Tarjetas' }
+];
+
 const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const REGEX_CONTROL_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g;
 
@@ -380,28 +386,75 @@ function construirSheet1Xml({ mes, gastos, filtro }) {
     filasXml.push(`<row r="${numFila}">${celdasCabecera}</row>`);
     numFila++;
 
-    // Filas de datos
+    // Filas de datos agrupadas por categoría en bloques ordenados
     if (lista.length === 0) {
         filasXml.push(
             `<row r="${numFila}">${celdaInlineStr(`A${numFila}`, 'No hay gastos para exportar.', 0)}</row>`
         );
         numFila++;
     } else {
-        for (const gasto of lista) {
-            const categoria = obtenerEtiquetaCategoria(gasto.categoria);
-            const concepto = gasto.concepto || '';
-            const estado = obtenerEstadoGasto(gasto);
-            const fecha = obtenerFechaGasto(gasto);
+        const grupos = {
+            fijos: [],
+            unicos: [],
+            cuotas: [],
+            otros: []
+        };
 
-            const celdas = [
-                celdaInlineStr(`A${numFila}`, mesTexto, 0),
-                celdaInlineStr(`B${numFila}`, categoria, 0),
-                celdaInlineStr(`C${numFila}`, concepto, 0),
-                celdaInlineStr(`D${numFila}`, estado, 0),
-                celdaInlineStr(`E${numFila}`, fecha, 0),
-                celdaNumerica(`F${numFila}`, gasto.monto, 2)
-            ].join('');
-            filasXml.push(`<row r="${numFila}">${celdas}</row>`);
+        for (const gasto of lista) {
+            const clave = normalizarCategoria(gasto.categoria);
+            if (clave && grupos[clave]) {
+                grupos[clave].push(gasto);
+            } else {
+                grupos.otros.push(gasto);
+            }
+        }
+
+        const bloques = [
+            ...BLOQUES_CATEGORIA,
+            ...(grupos.otros.length > 0 ? [{ clave: 'otros', titulo: '4. Otros Gastos' }] : [])
+        ];
+
+        for (const bloque of bloques) {
+            const items = grupos[bloque.clave];
+            if (!items || items.length === 0) continue;
+
+            // Encabezado del bloque
+            filasXml.push(
+                `<row r="${numFila}">${celdaInlineStr(`A${numFila}`, bloque.titulo, 4)}</row>`
+            );
+            numFila++;
+
+            // Filas de gastos del bloque en el orden relativo original
+            for (const gasto of items) {
+                const categoria = obtenerEtiquetaCategoria(gasto.categoria);
+                const concepto = gasto.concepto || '';
+                const estado = obtenerEstadoGasto(gasto);
+                const fecha = obtenerFechaGasto(gasto);
+
+                const celdas = [
+                    celdaInlineStr(`A${numFila}`, mesTexto, 0),
+                    celdaInlineStr(`B${numFila}`, categoria, 0),
+                    celdaInlineStr(`C${numFila}`, concepto, 0),
+                    celdaInlineStr(`D${numFila}`, estado, 0),
+                    celdaInlineStr(`E${numFila}`, fecha, 0),
+                    celdaNumerica(`F${numFila}`, gasto.monto, 2)
+                ].join('');
+                filasXml.push(`<row r="${numFila}">${celdas}</row>`);
+                numFila++;
+            }
+
+            // Subtotal del bloque (excluye desestimados mediante calcularGastosDesde)
+            const subtotalBloque = calcularGastosDesde(items).total;
+            filasXml.push(
+                `<row r="${numFila}">` +
+                celdaInlineStr(`A${numFila}`, `Subtotal ${bloque.titulo}`, 4) +
+                celdaNumerica(`F${numFila}`, subtotalBloque, 3) +
+                `</row>`
+            );
+            numFila++;
+
+            // Fila vacía separadora antes del siguiente bloque o resumen final
+            filasXml.push(`<row r="${numFila}"/>`);
             numFila++;
         }
     }
