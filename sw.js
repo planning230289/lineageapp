@@ -41,6 +41,7 @@ const STATIC_ASSETS = [
   './js/utils/formato.js',
   './js/utils/mascara-moneda.js',
   './js/utils/pasivos-excel.js',
+  './js/utils/gastos-excel.js',
   './js/dom/delegacion.js',
   './js/dom/version-ui.js',
   './js/compras.js',

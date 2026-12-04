@@ -39,6 +39,7 @@ import { replicarOrdenGastosHaciaAdelante, ordenarYReplicarHaciaAdelante } from 
 import { crearControlInactividad, MS_INACTIVIDAD } from './core/inactividad.js';
 import { pasarGastoAlSiguiente, pasarGastoAlAnterior, deshacerRollover, tieneRollover } from './app.rollover.js';
 import { descargarExcelPasivos } from './utils/pasivos-excel.js';
+import { descargarExcelGastos } from './utils/gastos-excel.js';
 import {
     renderizarCompras,
     guardarItemCompra,
@@ -3275,6 +3276,29 @@ function exportarTodosPasivosExcel() {
     notificarExito('Excel de pasivos consolidados descargado.');
 }
 
+function exportarGastosMesExcel() {
+    const mes = obtenerMesActual();
+    const listaOriginal = (db.gastos && db.gastos[mes]) || [];
+    const filtroEl = document.getElementById('filtro-gastos');
+    const filtroTexto = filtroEl ? (filtroEl.value || '').trim() : '';
+    const filtroMin = filtroTexto.toLowerCase();
+    const listaFiltrada = filtroMin
+        ? listaOriginal.filter(g => String(g?.concepto || '').toLowerCase().includes(filtroMin))
+        : listaOriginal;
+
+    if (listaFiltrada.length === 0) {
+        return notificarInfo(
+            filtroTexto
+                ? 'No hay gastos que coincidan con el filtro para exportar.'
+                : 'No hay gastos en este mes para exportar.'
+        );
+    }
+
+    const nombreArchivo = filtroTexto ? `gastos-${mes}-filtrado.xls` : `gastos-${mes}.xls`;
+    descargarExcelGastos({ mes, gastos: listaFiltrada, filtro: filtroTexto }, nombreArchivo);
+    notificarExito('Excel de gastos del mes descargado.');
+}
+
 function renderizarListaPasivos(pasivos, saldoReal) {
     const pasivosList = document.getElementById('lista-pasivos-consolidados');
     if (!pasivosList) return;
@@ -3585,6 +3609,7 @@ window.pasarGastoAlSiguiente = pasarGastoAlSiguiente;
 window.pasarGastoAlAnterior = pasarGastoAlAnterior;
 window.deshacerRollover = deshacerRollover;
 window.exportarTodosPasivosExcel = exportarTodosPasivosExcel;
+window.exportarGastosMesExcel = exportarGastosMesExcel;
 window.actualizarPasivosConsolidados = actualizarPasivosConsolidados;
 window.subirGastoUnLugar = subirGastoUnLugar;
 window.bajarGastoUnLugar = bajarGastoUnLugar;
