@@ -1,15 +1,81 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { generarHtmlExcelGastos, descargarExcelGastos } from '../js/utils/gastos-excel.js';
-import { formatARS } from '../js/utils/formato.js';
+import { generarXlsxGastos, descargarExcelGastos } from '../js/utils/gastos-excel.js';
 
-describe('generarHtmlExcelGastos', () => {
-    it('incluye fila explícita cuando la lista de gastos está vacía', () => {
-        const html = generarHtmlExcelGastos({ mes: '2026-12', gastos: [] });
-        expect(html).toContain('No hay gastos para exportar.');
-        expect(html).toContain('Gastos del Mes 2026-12');
+/**
+ * Extrae todas las entradas (nombre -> contenido UTF-8) de un ZIP STORE.
+ * @param {Uint8Array} bytes
+ * @returns {Record<string, string>}
+ */
+function leerEntradasZipStore(bytes) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const decoder = new TextDecoder('utf-8');
+    const entradas = {};
+    let offset = 0;
+
+    while (offset + 30 <= bytes.length) {
+        const sig = view.getUint32(offset, true);
+        if (sig !== 0x04034B50) break;
+
+        const metodo = view.getUint16(offset + 8, true);
+        expect(metodo).toBe(0);
+
+        const compSize = view.getUint32(offset + 18, true);
+        const nameLen = view.getUint16(offset + 26, true);
+        const extraLen = view.getUint16(offset + 28, true);
+
+        const nameStart = offset + 30;
+        const dataStart = nameStart + nameLen + extraLen;
+        const nombre = decoder.decode(bytes.subarray(nameStart, nameStart + nameLen));
+        const contenido = decoder.decode(bytes.subarray(dataStart, dataStart + compSize));
+
+        entradas[nombre] = contenido;
+        offset = dataStart + compSize;
+    }
+
+    return entradas;
+}
+
+describe('generarXlsxGastos', () => {
+    it('retorna Uint8Array con firma ZIP PK\\x03\\x04, EOCD PK\\x05\\x06 y las 6 entradas OOXML', () => {
+        const bytes = generarXlsxGastos({ mes: '2026-12', gastos: [] });
+
+        expect(bytes).toBeInstanceOf(Uint8Array);
+        expect(bytes[0]).toBe(0x50);
+        expect(bytes[1]).toBe(0x4B);
+        expect(bytes[2]).toBe(0x03);
+        expect(bytes[3]).toBe(0x04);
+
+        const eocdOffset = bytes.length - 22;
+        expect(bytes[eocdOffset]).toBe(0x50);
+        expect(bytes[eocdOffset + 1]).toBe(0x4B);
+        expect(bytes[eocdOffset + 2]).toBe(0x05);
+        expect(bytes[eocdOffset + 3]).toBe(0x06);
+
+        const entradas = leerEntradasZipStore(bytes);
+        expect(Object.keys(entradas)).toEqual([
+            '[Content_Types].xml',
+            '_rels/.rels',
+            'xl/workbook.xml',
+            'xl/_rels/workbook.xml.rels',
+            'xl/styles.xml',
+            'xl/worksheets/sheet1.xml'
+        ]);
+        expect(entradas['xl/styles.xml']).toContain('&quot;$ &quot;#,##0.00');
     });
 
-    it('mapea categorías, estados y calcula totales correctamente al pie', () => {
+    it('incluye fila explícita y resumen de totales cuando la lista está vacía', () => {
+        const bytes = generarXlsxGastos({ mes: '2026-12', gastos: [] });
+        const { 'xl/worksheets/sheet1.xml': sheet } = leerEntradasZipStore(bytes);
+
+        expect(sheet).toContain('Gastos del Mes 2026-12');
+        expect(sheet).toContain('No hay gastos para exportar.');
+        expect(sheet).toContain('Total Pagado (2026-12)');
+        expect(sheet).toContain('Total Pendiente (2026-12)');
+        expect(sheet).toContain('Total General (2026-12)');
+        expect(sheet).toContain('<v>0</v>');
+    });
+
+    it('mapea categorías, estados, montos numéricos y calcula totales correctamente al pie', () => {
         const gastos = [
             { id: 1, concepto: 'Alquiler', categoria: 'fijos', monto: 100000, pagado: true, fechaCreacion: '2026-12-01' },
             { id: 2, concepto: 'Supermercado', categoria: 'unicos', monto: 25000, pagado: false },
@@ -18,68 +84,80 @@ describe('generarHtmlExcelGastos', () => {
             { id: 5, concepto: 'Otro pasado', categoria: 'unicos', monto: 5000, pagado: false, pasado: true }
         ];
 
-        const html = generarHtmlExcelGastos({ mes: '2026-12', gastos });
+        const bytes = generarXlsxGastos({ mes: '2026-12', gastos });
+        const { 'xl/worksheets/sheet1.xml': sheet } = leerEntradasZipStore(bytes);
 
-        expect(html).toContain('<td>Fijos</td>');
-        expect(html).toContain('<td>Únicos</td>');
-        expect(html).toContain('<td>Cuotas</td>');
-        expect(html).toContain('<td>Pagado</td>');
-        expect(html).toContain('<td>Pendiente</td>');
-        expect(html).toContain('<td>Desestimado</td>');
-        expect(html).toContain('<td>Pasado -&gt; 2027-01</td>');
-        expect(html).toContain('<td>Pasado</td>');
-        expect(html).toContain('<td>01/12/2026</td>');
+        expect(sheet).toContain('<t xml:space="preserve">Fijos</t>');
+        expect(sheet).toContain('<t xml:space="preserve">Únicos</t>');
+        expect(sheet).toContain('<t xml:space="preserve">Cuotas</t>');
+        expect(sheet).toContain('<t xml:space="preserve">Pagado</t>');
+        expect(sheet).toContain('<t xml:space="preserve">Pendiente</t>');
+        expect(sheet).toContain('<t xml:space="preserve">Desestimado</t>');
+        expect(sheet).toContain('<t xml:space="preserve">Pasado -&gt; 2027-01</t>');
+        expect(sheet).toContain('<t xml:space="preserve">Pasado</t>');
+        expect(sheet).toContain('<t xml:space="preserve">01/12/2026</t>');
+
+        expect(sheet).toContain('t="n"><v>100000</v>');
+        expect(sheet).toContain('t="n"><v>25000</v>');
+        expect(sheet).toContain('t="n"><v>50000</v>');
+        expect(sheet).toContain('t="n"><v>15000</v>');
+        expect(sheet).toContain('t="n"><v>5000</v>');
 
         // Totales según calcularGastosDesde:
-        // pagado = 100000, pendientes = 25000, total = 100000 + 25000 + 15000 + 5000 = 145000 (desestimado no suma)
-        expect(html).toContain(`Total Pagado (2026-12)</td><td class="num">${formatARS(100000)}</td>`);
-        expect(html).toContain(`Total Pendiente (2026-12)</td><td class="num">${formatARS(25000)}</td>`);
-        expect(html).toContain(`Total General (2026-12)</td><td class="num">${formatARS(145000)}</td>`);
+        // pagado = 100000, pendientes = 25000, total = 145000 (desestimado no suma)
+        expect(sheet).toContain('Total Pagado (2026-12)');
+        expect(sheet).toContain('Total Pendiente (2026-12)');
+        expect(sheet).toContain('Total General (2026-12)');
+        expect(sheet).toContain('<v>145000</v>');
     });
 
     it('incluye el filtro aplicado en el título y en el resumen', () => {
         const gastos = [
             { id: 1, concepto: 'Internet Fibra', categoria: 'fijos', monto: 30000, pagado: true }
         ];
-        const html = generarHtmlExcelGastos({ mes: '2026-12', gastos, filtro: 'Internet' });
+        const bytes = generarXlsxGastos({ mes: '2026-12', gastos, filtro: 'Internet' });
+        const { 'xl/worksheets/sheet1.xml': sheet } = leerEntradasZipStore(bytes);
 
-        expect(html).toContain('Gastos del Mes 2026-12 (Filtro: Internet)');
-        expect(html).toContain('Total General (2026-12 | Filtro: Internet)');
+        expect(sheet).toContain('Gastos del Mes 2026-12 (Filtro: Internet)');
+        expect(sheet).toContain('Total General (2026-12 | Filtro: Internet)');
     });
 
-    it('sanitiza XSS y formula injection en mes, filtro y celdas', () => {
+    it('sanitiza XML, remueve caracteres de control y previene Formula Injection', () => {
         const gastos = [
             { id: 1, concepto: '<script>alert(1)</script>', categoria: 'fijos', monto: 100, pagado: false },
             { id: 2, concepto: '=CMD("calc")', categoria: 'unicos', monto: 200, pagado: false },
             { id: 3, concepto: '+1+1', categoria: 'cuotas', monto: 300, pagado: false },
             { id: 4, concepto: '@SUM(A1:A2)', categoria: 'fijos', monto: 400, pagado: false },
             { id: 5, concepto: '-100', categoria: 'unicos', monto: 500, pagado: false },
-            { id: 6, concepto: '\tTAB', categoria: 'cuotas', monto: 600, pagado: false }
+            { id: 6, concepto: 'Texto\u0000con\u0007control\u001F', categoria: 'cuotas', monto: 600, pagado: false }
         ];
 
-        const html = generarHtmlExcelGastos({
+        const bytes = generarXlsxGastos({
             mes: '2026-12<img src=x>',
             gastos,
             filtro: '=MALICIOSO'
         });
+        const { 'xl/worksheets/sheet1.xml': sheet } = leerEntradasZipStore(bytes);
 
-        expect(html).not.toContain('<script>');
-        expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-        expect(html).toContain('&lt;img src=x&gt;');
-        expect(html).toContain('&#39;=CMD(&quot;calc&quot;)');
-        expect(html).toContain('&#39;+1+1');
-        expect(html).toContain('&#39;@SUM(A1:A2)');
-        expect(html).toContain('&#39;-100');
-        expect(html).toContain('&#39;\tTAB');
-        expect(html).toContain('&#39;=MALICIOSO');
+        expect(sheet).not.toContain('<script>');
+        expect(sheet).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+        expect(sheet).toContain('&lt;img src=x&gt;');
+        expect(sheet).toContain('&apos;=CMD(&quot;calc&quot;)');
+        expect(sheet).toContain('&apos;+1+1');
+        expect(sheet).toContain('&apos;@SUM(A1:A2)');
+        expect(sheet).toContain('&apos;-100');
+        expect(sheet).toContain('&apos;=MALICIOSO');
+        expect(sheet).toContain('Textoconcontrol');
+        expect(sheet).not.toMatch(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/);
     });
 
-    it('maneja casos borde: gastos null, elementos nulos, monto inválido/negativo, concepto vacío y filtro con espacios/caracteres especiales', () => {
-        const htmlNull = generarHtmlExcelGastos({ mes: '2026-12', gastos: null, filtro: '   ' });
-        expect(htmlNull).toContain('No hay gastos para exportar.');
-        expect(htmlNull).toContain('Gastos del Mes 2026-12</h2>');
+    it('maneja casos borde: gastos null, elementos nulos, monto inválido/negativo y nombre de hoja seguro', () => {
+        const bytesNull = generarXlsxGastos({ mes: '2026/12:[*?]', gastos: null, filtro: '   ' });
+        const entradasNull = leerEntradasZipStore(bytesNull);
+        expect(entradasNull['xl/worksheets/sheet1.xml']).toContain('No hay gastos para exportar.');
+        expect(entradasNull['xl/workbook.xml']).toContain('name="Gastos 202612"');
 
-        const htmlBorde = generarHtmlExcelGastos({
+        const bytesBorde = generarXlsxGastos({
             mes: '2026-12',
             gastos: [
                 null,
@@ -89,11 +167,12 @@ describe('generarHtmlExcelGastos', () => {
             ],
             filtro: '  café & té <2026>  '
         });
+        const { 'xl/worksheets/sheet1.xml': sheet } = leerEntradasZipStore(bytesBorde);
 
-        expect(htmlBorde).toContain('Gastos del Mes 2026-12 (Filtro: café &amp; té &lt;2026&gt;)');
-        expect(htmlBorde).toContain('<td>desconocida</td><td></td>');
-        expect(htmlBorde).toContain(formatARS(0));
-        expect(htmlBorde).toContain(formatARS(-500));
+        expect(sheet).toContain('Gastos del Mes 2026-12 (Filtro: café &amp; té &lt;2026&gt;)');
+        expect(sheet).toContain('<t xml:space="preserve">desconocida</t>');
+        expect(sheet).toContain('<v>0</v>');
+        expect(sheet).toContain('<v>-500</v>');
     });
 });
 
@@ -106,7 +185,7 @@ describe('descargarExcelGastos', () => {
         expect(descargarExcelGastos({ mes: '2026-12', gastos: [] })).toBe(false);
     });
 
-    it('genera un Blob UTF-8 con BOM y dispara la descarga cuando hay DOM', () => {
+    it('genera un Blob .xlsx con MIME correcto y usa gastos-mes.xlsx por defecto', () => {
         const clickMock = vi.fn();
         const appendChildMock = vi.fn();
         const removeChildMock = vi.fn();
@@ -134,17 +213,20 @@ describe('descargarExcelGastos', () => {
             }
         });
 
-        const ok = descargarExcelGastos(
-            { mes: '2026-12', gastos: [{ id: 1, concepto: 'Luz', categoria: 'fijos', monto: 5000, pagado: true }] },
-            'gastos-2026-12.xls'
-        );
+        const ok = descargarExcelGastos({
+            mes: '2026-12',
+            gastos: [{ id: 1, concepto: 'Luz', categoria: 'fijos', monto: 5000, pagado: true }]
+        });
 
         expect(ok).toBe(true);
         expect(createObjectURLMock).toHaveBeenCalledTimes(1);
         const blobArg = createObjectURLMock.mock.calls[0][0];
-        expect(blobArg.parts[0].startsWith('\uFEFF')).toBe(true);
-        expect(blobArg.options).toEqual({ type: 'application/vnd.ms-excel;charset=utf-8' });
-        expect(enlaceMock.download).toBe('gastos-2026-12.xls');
+        expect(blobArg.parts[0]).toBeInstanceOf(Uint8Array);
+        expect(blobArg.parts[0].subarray(0, 4)).toEqual(new Uint8Array([0x50, 0x4B, 0x03, 0x04]));
+        expect(blobArg.options).toEqual({
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        });
+        expect(enlaceMock.download).toBe('gastos-mes.xlsx');
         expect(clickMock).toHaveBeenCalledTimes(1);
         expect(revokeObjectURLMock).toHaveBeenCalledWith('blob:mock-url');
     });

@@ -3294,7 +3294,7 @@ function exportarGastosMesExcel() {
         );
     }
 
-    const nombreArchivo = filtroTexto ? `gastos-${mes}-filtrado.xls` : `gastos-${mes}.xls`;
+    const nombreArchivo = filtroTexto ? `gastos-${mes}-filtrado.xlsx` : `gastos-${mes}.xlsx`;
     descargarExcelGastos({ mes, gastos: listaFiltrada, filtro: filtroTexto }, nombreArchivo);
     notificarExito('Excel de gastos del mes descargado.');
 }
