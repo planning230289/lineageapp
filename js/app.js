@@ -1963,27 +1963,8 @@ export function limpiarFiltroGastos() {
 }
 
 export function accionReporteWpGastos() {
-    const filtroEl = document.getElementById('filtro-gastos');
-    const filtroTexto = filtroEl ? (filtroEl.value || '').trim() : '';
-    const detalleFiltro = filtroTexto ? ` filtrado por "${filtroTexto}"` : ' general';
-
-    // El texto y los totales salen del módulo puro, así el resumen
-    // del confirm dice exactamente lo que se va a enviar en vez de
-    // una estimación que después puede no coincidir.
-    const vistaPrevia = construirComprobante({
-        gastos: (db.gastos && db.gastos[obtenerMesActual()]) || [],
-        filtro: filtroTexto,
-        periodo: obtenerMesActual()
-    });
-
-    if (confirm(
-        `¿Confirmás enviar por WhatsApp el comprobante${detalleFiltro}?\n\n` +
-        `${vistaPrevia.cantidadItems} concepto(s) — Total ${formatARS(vistaPrevia.total)}\n` +
-        `Abonado ${formatARS(vistaPrevia.pagado)} — Pendiente ${formatARS(vistaPrevia.pendientes)}\n` +
-        `Estado de cuenta: ${vistaPrevia.salado ? 'SALDADO' : 'PENDIENTE'}`
-    )) {
-        enviarReporteWhatsApp();
-    }
+    // Llamar directamente preserva el user gesture para Web Share API en Chrome Android
+    return enviarReporteWhatsApp();
 }
 
 export async function enviarReporteWhatsApp() {
