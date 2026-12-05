@@ -156,41 +156,89 @@ describe('calcularTotalesComprobante', () => {
         expect(calcularTotalesComprobante([])).toMatchObject({ total: 0, pagado: 0, pendientes: 0, salado: true });
         expect(calcularTotalesComprobante(null)).toMatchObject({ total: 0, pagado: 0, pendientes: 0 });
     });
+
+    it('debe excluir gastos desestimados de items y totales', () => {
+        const t = calcularTotalesComprobante([
+            { concepto: 'Alquiler', categoria: 'Fijos', monto: 400000, pagado: true },
+            { concepto: 'Viaje cancelado', categoria: 'Unicos', monto: 120000, pagado: false, desestimado: true },
+            { concepto: 'Seguro viejo', categoria: 'Fijos', monto: 25000, pagado: true, desestimado: true }
+        ]);
+        expect(t.items).toHaveLength(1);
+        expect(t.items[0].concepto).toBe('Alquiler');
+        expect(t.total).toBe(400000);
+        expect(t.pagado).toBe(400000);
+        expect(t.pendientes).toBe(0);
+        expect(t.salado).toBe(true);
+    });
 });
 
 describe('construirComprobante', () => {
-    it('debe listar los abonos con el ícono ✓ y lo que falta con ○', () => {
+    it('debe agrupar Pagados primero y Pendientes después con viñetas', () => {
         const c = construirComprobante({ gastos: GASTOS_MEZCLA, periodo: '2026-10', fechaEmision: EMISION });
         expect(c.items.find(i => i.concepto === 'Reparacion auto').abonado).toBe(true);
-        expect(c.texto).toContain('✓ Reparacion auto');
-        expect(c.texto).toContain('✓ Alquiler');
-        expect(c.texto).toContain('○ Notebook (Cuota 1/6)');
+
+        const idxPagados = c.texto.indexOf('*Pagados (2):*');
+        const idxPendientes = c.texto.indexOf('*Pendientes (2):*');
+        expect(idxPagados).toBeGreaterThan(-1);
+        expect(idxPendientes).toBeGreaterThan(idxPagados);
+
+        expect(c.texto).toContain('  • Reparacion auto — $ 30.000,00 (Unicos)');
+        expect(c.texto).toContain('  • Alquiler — $ 400.000,00 (Fijos)');
+        expect(c.texto).toContain('  • Notebook (Cuota 1/6) — $ 50.000,00 (Cuotas)');
+        expect(c.texto).toContain('  • Comida "rapida" & café — $ 15.000,50 (Unicos)');
     });
 
-    it('debe incluir fecha y hora de emisión y el período', () => {
+    it('debe incluir fecha y hora de emisión, período y Total general en el encabezado', () => {
         const c = construirComprobante({ gastos: GASTOS_MEZCLA, periodo: '2026-10', fechaEmision: EMISION });
+        const idxEmitido = c.texto.indexOf('Emitido: 02/10/2026 08:32');
+        const idxTotalGeneral = c.texto.indexOf('*Total general: $ 495.000,50*');
+        const idxPagados = c.texto.indexOf('*Pagados (2):*');
+
         expect(c.texto).toContain('Periodo: 10/2026');
-        expect(c.texto).toContain('Emitido: 02/10/2026 08:32');
+        expect(idxEmitido).toBeGreaterThan(-1);
+        expect(idxTotalGeneral).toBeGreaterThan(idxEmitido);
+        expect(idxPagados).toBeGreaterThan(idxTotalGeneral);
+    });
+
+    it('debe colocar Total general después de Filtro cuando hay filtro activo', () => {
+        const c = construirComprobante({ gastos: GASTOS_MEZCLA, filtro: 'alquiler', periodo: '2026-10', fechaEmision: EMISION });
+        const idxFiltro = c.texto.indexOf('Filtro: alquiler');
+        const idxTotalGeneral = c.texto.indexOf('*Total general: $ 400.000,00*');
+        expect(idxFiltro).toBeGreaterThan(-1);
+        expect(idxTotalGeneral).toBeGreaterThan(idxFiltro);
     });
 
     it('debe formatear todos los importes como pesos argentinos', () => {
         const c = construirComprobante({ gastos: GASTOS_MEZCLA, periodo: '2026-10', fechaEmision: EMISION });
         expect(c.texto).toContain('$ 30.000,00');
         expect(c.texto).toContain('$ 400.000,00');
-        expect(c.texto).toContain('$ 495.000,50');
-        expect(c.texto).toContain('Total a pagar: $ 495.000,50');
-        expect(c.texto).toContain('Abonado: $ 430.000,00');
-        expect(c.texto).toContain('Pendiente: $ 65.000,50');
+        expect(c.texto).toContain('*Total general: $ 495.000,50*');
+        expect(c.texto).toContain('*Total pagado: $ 430.000,00*');
+        expect(c.texto).toContain('*Total pendiente: $ 65.000,50*');
     });
 
-    it('debe marcar SALDADO cuando no queda nada pendiente', () => {
+    it('debe marcar SALDADO y mostrar (ninguno) en Pendientes cuando no queda nada pendiente', () => {
         const c = construirComprobante({
             gastos: [{ concepto: 'Alquiler', categoria: 'Fijos', monto: 400000, pagado: true }],
             periodo: '2026-10',
             fechaEmision: EMISION
         });
         expect(c.salado).toBe(true);
+        expect(c.texto).toContain('*Pagados (1):*');
+        expect(c.texto).toContain('*Pendientes (0):*\n  (ninguno)\n*Total pendiente: $ 0,00*');
         expect(c.texto).toContain('*Estado de cuenta: SALDADO*');
+    });
+
+    it('debe mostrar (ninguno) en Pagados cuando todos están pendientes', () => {
+        const c = construirComprobante({
+            gastos: [{ concepto: 'Internet', categoria: 'Fijos', monto: 25000, pagado: false }],
+            periodo: '2026-10',
+            fechaEmision: EMISION
+        });
+        expect(c.salado).toBe(false);
+        expect(c.texto).toContain('*Pagados (0):*\n  (ninguno)\n*Total pagado: $ 0,00*');
+        expect(c.texto).toContain('*Pendientes (1):*');
+        expect(c.texto).toContain('*Estado de cuenta: PENDIENTE*');
     });
 
     it('debe marcar PENDIENTE cuando algo quedó sin pagar', () => {
@@ -208,11 +256,56 @@ describe('construirComprobante', () => {
         expect(c.texto).not.toContain('Reparacion auto');
     });
 
+    it('debe excluir gastos desestimados del comprobante y sus totales', () => {
+        const c = construirComprobante({
+            gastos: [
+                ...GASTOS_MEZCLA,
+                { id: 5, concepto: 'Desestimado impago', categoria: 'Unicos', monto: 99999, pagado: false, desestimado: true },
+                { id: 6, concepto: 'Desestimado pago', categoria: 'Fijos', monto: 88888, pagado: true, desestimado: true }
+            ],
+            periodo: '2026-10',
+            fechaEmision: EMISION
+        });
+        expect(c.cantidadItems).toBe(4);
+        expect(c.total).toBe(495000.5);
+        expect(c.pagado).toBe(430000);
+        expect(c.pendientes).toBe(65000.5);
+        expect(c.texto).not.toContain('Desestimado impago');
+        expect(c.texto).not.toContain('Desestimado pago');
+    });
+
     it('debe manejar una lista vacía sin romperse', () => {
         const c = construirComprobante({ gastos: [], periodo: '2026-10', fechaEmision: EMISION });
         expect(c.vacio).toBe(true);
-        expect(c.texto).toContain('(sin conceptos para este filtro)');
-        expect(c.texto).toContain('$ 0,00');
+        expect(c.texto).toContain('*Pagados (0):*\n  (ninguno)\n*Total pagado: $ 0,00*');
+        expect(c.texto).toContain('*Pendientes (0):*\n  (ninguno)\n*Total pendiente: $ 0,00*');
+        expect(c.texto).toContain('*Total general: $ 0,00*');
+    });
+
+    it('debe tolerar elementos null o undefined dentro de la lista', () => {
+        const c = construirComprobante({
+            gastos: [null, undefined, { concepto: 'Alquiler', categoria: 'Fijos', monto: 400000, pagado: true }],
+            periodo: '2026-10',
+            fechaEmision: EMISION
+        });
+        expect(c.cantidadItems).toBe(1);
+        expect(c.total).toBe(400000);
+        expect(c.texto).not.toContain('Sin concepto');
+    });
+
+    it('debe marcar vacio=true cuando todos los gastos están desestimados', () => {
+        const c = construirComprobante({
+            gastos: [
+                { concepto: 'Cancelado 1', categoria: 'Unicos', monto: 5000, pagado: false, desestimado: true },
+                { concepto: 'Cancelado 2', categoria: 'Fijos', monto: 10000, pagado: true, desestimado: true }
+            ],
+            periodo: '2026-10',
+            fechaEmision: EMISION
+        });
+        expect(c.vacio).toBe(true);
+        expect(c.cantidadItems).toBe(0);
+        expect(c.total).toBe(0);
+        expect(c.salado).toBe(true);
     });
 
     it('debe funcionar sin argumentos', () => {
@@ -228,8 +321,10 @@ describe('construirComprobante', () => {
             periodo: '2026-10',
             fechaEmision: EMISION
         });
-        expect(c.texto).toContain('✓ Reparacion auto');
-        expect(c.texto).not.toContain('○ Reparacion auto');
+        const [bloquePagados, bloquePendientes] = c.texto.split('*Pendientes (');
+        expect(bloquePagados).toContain('  • Reparacion auto — $ 30.000,00 (Unicos)');
+        expect(bloquePendientes).not.toContain('Reparacion auto');
+        expect(bloquePendientes).toContain('  (ninguno)');
         expect(c.pagado).toBe(30000);
         expect(c.pendientes).toBe(0);
         expect(c.salado).toBe(true);

@@ -79,11 +79,12 @@ export function formatearFechaHora(fecha) {
  */
 export function calcularTotalesComprobante(gastos) {
     const lista = Array.isArray(gastos) ? gastos : [];
+    const activos = lista.filter(g => g && !g.desestimado);
 
     let total = 0;
     let pagado = 0;
     let pendientes = 0;
-    const items = lista.map(g => {
+    const items = activos.map(g => {
         const monto = aNumero(g ? g.monto : 0);
         const abonado = esPagado(g);
         total += monto;
@@ -131,11 +132,19 @@ export function construirComprobante({ gastos, filtro = '', periodo = '', fechaE
     const seleccionados = filtrarPorConcepto(gastos, filtro);
     const { total, pagado, pendientes, salado, items } = calcularTotalesComprobante(seleccionados);
 
-    // Los pagos van con ✓ y lo que falta con ○, para que el estado
-    // de cada concepto se lea de un vistazo en el chat.
-    const lineasItems = items.length
-        ? items.map(item => `${item.abonado ? '✓' : '○'} ${item.concepto} — ${formatARS(item.monto)} (${item.categoria})`)
-        : ['(sin conceptos para este filtro)'];
+    const pagados = items.filter(item => item.abonado);
+    const pendientesItems = items.filter(item => !item.abonado);
+
+    const formatearLineaItem = item =>
+        `  • ${item.concepto} — ${formatARS(item.monto)} (${item.categoria})`;
+
+    const lineasPagados = pagados.length
+        ? pagados.map(formatearLineaItem)
+        : ['  (ninguno)'];
+
+    const lineasPendientes = pendientesItems.length
+        ? pendientesItems.map(formatearLineaItem)
+        : ['  (ninguno)'];
 
     const estado = salado ? 'SALDADO' : 'PENDIENTE';
     const detalleFiltro = normalizarTexto(filtro) ? `Filtro: ${filtro.trim()}` : null;
@@ -146,14 +155,17 @@ export function construirComprobante({ gastos, filtro = '', periodo = '', fechaE
         `Periodo: ${formatearPeriodo(periodo) || 'sin periodo'}`,
         `Emitido: ${formatearFechaHora(fechaEmision)}`,
         ...(detalleFiltro ? [detalleFiltro] : []),
+        `*Total general: ${formatARS(total)}*`,
         '',
-        '*Conceptos:*',
-        ...lineasItems,
+        `*Pagados (${pagados.length}):*`,
+        ...lineasPagados,
+        `*Total pagado: ${formatARS(pagado)}*`,
         '',
-        `Total a pagar: ${formatARS(total)}`,
-        `Abonado: ${formatARS(pagado)}`,
-        `Pendiente: ${formatARS(pendientes)}`,
+        `*Pendientes (${pendientesItems.length}):*`,
+        ...lineasPendientes,
+        `*Total pendiente: ${formatARS(pendientes)}*`,
         '',
+        '------------------------------',
         `*Estado de cuenta: ${estado}*`
     ];
 
