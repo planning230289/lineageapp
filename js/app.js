@@ -33,6 +33,7 @@ import {
 } from './utils/mascara-moneda.js';
 import { delegar } from './dom/delegacion.js';
 import { construirComprobante } from './comprobante.js';
+import { generarComprobantePngBlob } from './comprobante-imagen.js';
 import { planificarReplicacion, aplicarPlan } from './negocio/replicacion.js';
 import { cuotasEnAlcance, planificarEdicionPlan } from './negocio/cuotas-plan.js';
 import { replicarOrdenGastosHaciaAdelante, ordenarYReplicarHaciaAdelante } from './negocio/orden-gastos.js';
@@ -1985,7 +1986,7 @@ export function accionReporteWpGastos() {
     }
 }
 
-export function enviarReporteWhatsApp() {
+export async function enviarReporteWhatsApp() {
     try {
         const mes = obtenerMesActual();
         const filtroEl = document.getElementById('filtro-gastos');
@@ -2005,7 +2006,58 @@ export function enviarReporteWhatsApp() {
             return;
         }
 
-        window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(comprobante.texto)}`, '_blank');
+        const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(comprobante.texto)}`;
+
+        let blob;
+        try {
+            blob = await generarComprobantePngBlob(comprobante, {
+                periodo: mes,
+                filtro: filtroTexto
+            });
+        } catch (imgErr) {
+            console.warn('No se pudo generar la imagen del comprobante, enviando solo texto:', imgErr);
+            window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+            return;
+        }
+
+        if (typeof File === 'function' && navigator.canShare && typeof navigator.share === 'function') {
+            const pngFile = new File([blob], 'comprobante-pagos.png', { type: 'image/png' });
+            if (navigator.canShare({ files: [pngFile] })) {
+                try {
+                    await navigator.share({ files: [pngFile], text: comprobante.texto });
+                    return;
+                } catch (shareErr) {
+                    if (shareErr && shareErr.name === 'AbortError') {
+                        return;
+                    }
+                    console.warn('Web Share con imagen falló, usando descarga + WhatsApp:', shareErr);
+                }
+            }
+        }
+
+        // Fallback (PC o navegadores sin Web Share de archivos)
+        const blobUrl = URL.createObjectURL(blob);
+        try {
+            const enlace = document.createElement('a');
+            enlace.href = blobUrl;
+            enlace.download = 'comprobante-pagos.png';
+            document.body.appendChild(enlace);
+            enlace.click();
+            enlace.remove();
+        } finally {
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+        }
+
+        try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                await navigator.clipboard.writeText(comprobante.texto);
+            }
+        } catch (clipErr) {
+            console.warn('No se pudo copiar el texto al portapapeles:', clipErr);
+        }
+
+        window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+        mostrarNotificacion('Imagen descargada y texto copiado: adjuntala en WhatsApp', 'success');
     } catch (err) {
         console.error('Error al preparar reporte:', err);
         manejarError('Comprobante de gastos', err);

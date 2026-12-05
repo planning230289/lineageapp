@@ -1,5 +1,5 @@
 /* =========================================================
-   SERVICE WORKER OPTIMIZADO (sw.js - v15.13.0)
+   SERVICE WORKER OPTIMIZADO (sw.js - v15.14.0)
    Estrategias de caché inteligentes y auto-actualización inmediata
 
    Es un service worker de tipo MODULE: por eso puede importar.
@@ -22,6 +22,7 @@ const STATIC_ASSETS = [
   './js/calculos.js',
   './js/calculos/nucleo.js',
   './js/comprobante.js',
+  './js/comprobante-imagen.js',
   './js/deseos.js',
   './js/app.js',
   './js/app.rollover.js',
