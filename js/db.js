@@ -61,7 +61,7 @@ provider.setCustomParameters({ prompt: 'select_account' });
 export let db = crearBaseVacia();
 db.compras = [];
 db.comprasCategorias = [];
-db.pasivosAutoPrefs = { confirmados: [], ocultos: [] };
+db.pasivosAutoPrefs = { confirmados: [], ocultos: [], separados: [] };
 
 // Fuente única de verdad para el candado nubeListaParaUid y la guardia anti-borrado
 const controlPersistencia = crearControlPersistencia();
@@ -123,7 +123,7 @@ function reiniciarDbEnMemoria() {
     Object.assign(db, crearBaseVacia(), {
         compras: [],
         comprasCategorias: [],
-        pasivosAutoPrefs: { confirmados: [], ocultos: [] }
+        pasivosAutoPrefs: { confirmados: [], ocultos: [], separados: [] }
     });
 }
 
@@ -141,6 +141,9 @@ function reemplazarDbEnMemoria(nuevaBase) {
             : [],
         ocultos: Array.isArray(prefs.ocultos)
             ? prefs.ocultos.filter(c => typeof c === 'string' && c.trim() !== '').map(c => c.trim())
+            : [],
+        separados: Array.isArray(prefs.separados)
+            ? prefs.separados.filter(c => typeof c === 'string' && c.trim() !== '').map(c => c.trim())
             : []
     };
 }

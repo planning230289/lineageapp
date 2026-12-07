@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
     extraerNombreBaseCuota,
+    extraerTokenEntidad,
     detectarDeudasAutomaticas
 } from '../js/calculos/nucleo.js';
 
@@ -145,5 +146,76 @@ describe('detectarDeudasAutomaticas', () => {
         });
         expect(res).toHaveLength(1);
         expect(res[0].estado).toBe('oculta');
+    });
+
+    it('agrupa automáticamente por entidad/persona ("Piccus", "Yon") en múltiples compras con grupoId distintos', () => {
+        const gastosPorMes = {
+            '2026-05': [
+                { id: 'p2', categoria: 'cuotas', concepto: 'Piccus - Zapatillas (2/3)', monto: 20000, pagado: false, grupoId: 'plan-piccus-1' },
+                { id: 'p3', categoria: 'cuotas', concepto: 'Piccus Camperas (1/2)', monto: 30000, pagado: false, grupoId: 'plan-piccus-2' },
+                { id: 'y2', categoria: 'cuotas', concepto: 'Yon Prestamo (2/2)', monto: 15000, pagado: false, grupoId: 'plan-yon-1' }
+            ],
+            '2026-04': [
+                { id: 'p1', categoria: 'cuotas', concepto: 'Piccus - Zapatillas (1/3)', monto: 20000, pagado: false, grupoId: 'plan-piccus-1' },
+                { id: 'y1', categoria: 'cuotas', concepto: 'Yon: Celular (1/3)', monto: 25000, pagado: false, grupoId: 'plan-yon-2' }
+            ]
+        };
+
+        const res = detectarDeudasAutomaticas(gastosPorMes, [], {});
+        expect(res).toHaveLength(2);
+
+        const porClave = new Map(res.map(d => [d.clave, d]));
+        const piccus = porClave.get('entidad:piccus');
+        expect(piccus).toBeDefined();
+        expect(piccus.tipoAgrupacion).toBe('entidad');
+        expect(piccus.nombre).toBe('Piccus');
+        expect(piccus.calculo.totalDeuda).toBe(70000);
+        expect(piccus.calculo.cuotasRestantes).toBe(3);
+        expect(piccus.calculo.detallePorMes.map(m => m.mes)).toEqual(['2026-04', '2026-05']);
+
+        const yon = porClave.get('entidad:yon');
+        expect(yon).toBeDefined();
+        expect(yon.tipoAgrupacion).toBe('entidad');
+        expect(yon.nombre).toBe('Yon');
+        expect(yon.calculo.totalDeuda).toBe(40000);
+        expect(yon.calculo.cuotasRestantes).toBe(2);
+        expect(yon.calculo.detallePorMes.map(m => m.mes)).toEqual(['2026-04', '2026-05']);
+    });
+
+    it('respeta STOPWORDS_ENTIDAD y no fusiona por palabras genéricas como "Compra" o "Deuda"', () => {
+        expect(extraerTokenEntidad('Compra Supermercado')).toBe('supermercado');
+        expect(extraerTokenEntidad('Deuda de la tarjeta')).toBe('tarjeta');
+        expect(extraerTokenEntidad('Cuota del plan')).toBe('');
+
+        const gastosPorMes = {
+            '2026-04': [
+                { id: 'c1', categoria: 'cuotas', concepto: 'Compra Heladera (1/3)', monto: 40000, pagado: false, grupoId: 'g-1' },
+                { id: 'c2', categoria: 'cuotas', concepto: 'Compra Lavarropas (1/3)', monto: 30000, pagado: false, grupoId: 'g-2' },
+                { id: 'd1', categoria: 'cuotas', concepto: 'Deuda Banco (1/2)', monto: 20000, pagado: false, grupoId: 'g-3' },
+                { id: 'd2', categoria: 'cuotas', concepto: 'Deuda Seguro (1/2)', monto: 10000, pagado: false, grupoId: 'g-4' }
+            ]
+        };
+
+        const res = detectarDeudasAutomaticas(gastosPorMes, [], {});
+        expect(res).toHaveLength(4);
+        expect(res.every(d => d.tipoAgrupacion === undefined)).toBe(true);
+        expect(res.map(d => d.clave)).not.toContain('entidad:compra');
+        expect(res.map(d => d.clave)).not.toContain('entidad:deuda');
+    });
+
+    it('respeta prefs.separados manteniendo las compras separadas cuando la entidad fue separada', () => {
+        const gastosPorMes = {
+            '2026-04': [
+                { id: 'p1', categoria: 'cuotas', concepto: 'Piccus Zapatillas (1/3)', monto: 20000, pagado: false, grupoId: 'plan-piccus-1' },
+                { id: 'p2', categoria: 'cuotas', concepto: 'Piccus Camperas (1/2)', monto: 30000, pagado: false, grupoId: 'plan-piccus-2' }
+            ]
+        };
+
+        const res = detectarDeudasAutomaticas(gastosPorMes, [], {
+            separados: ['entidad:piccus']
+        });
+        expect(res).toHaveLength(2);
+        expect(res.map(d => d.clave).sort()).toEqual(['grupo:plan-piccus-1', 'grupo:plan-piccus-2']);
+        expect(res.every(d => d.tipoAgrupacion === undefined)).toBe(true);
     });
 });

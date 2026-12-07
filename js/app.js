@@ -1873,10 +1873,11 @@ export function eliminarPasivo(id) {
 
 function asegurarPasivosAutoPrefs() {
     if (!db.pasivosAutoPrefs || typeof db.pasivosAutoPrefs !== 'object' || Array.isArray(db.pasivosAutoPrefs)) {
-        db.pasivosAutoPrefs = { confirmados: [], ocultos: [] };
+        db.pasivosAutoPrefs = { confirmados: [], ocultos: [], separados: [] };
     }
     if (!Array.isArray(db.pasivosAutoPrefs.confirmados)) db.pasivosAutoPrefs.confirmados = [];
     if (!Array.isArray(db.pasivosAutoPrefs.ocultos)) db.pasivosAutoPrefs.ocultos = [];
+    if (!Array.isArray(db.pasivosAutoPrefs.separados)) db.pasivosAutoPrefs.separados = [];
     return db.pasivosAutoPrefs;
 }
 
@@ -1912,6 +1913,27 @@ function restaurarDeudaAuto(clave) {
     prefs.ocultos = prefs.ocultos.filter(c => c !== key);
     guardarYRenderizar();
     notificarExito('Deuda restaurada a tu lista.');
+}
+
+function separarDeudaAuto(clave) {
+    const key = String(clave || '').trim();
+    if (!key) return;
+    const prefs = asegurarPasivosAutoPrefs();
+    if (!prefs.separados.includes(key)) {
+        prefs.separados.push(key);
+    }
+    pasivosExpandidos.delete(key);
+    guardarYRenderizar();
+    notificarInfo('Deuda separada en sus planes individuales.');
+}
+
+function reagruparDeudaAuto(clave) {
+    const key = String(clave || '').trim();
+    if (!key) return;
+    const prefs = asegurarPasivosAutoPrefs();
+    prefs.separados = prefs.separados.filter(c => c !== key);
+    guardarYRenderizar();
+    notificarExito('Deuda reagrupada nuevamente.');
 }
 
 function toggleDeudasOcultas(el) {
@@ -3497,6 +3519,8 @@ function renderizarListaPasivos(pasivos, saldoReal) {
         'confirmar-deuda-auto': (_el, id) => confirmarDeudaAuto(id),
         'ocultar-deuda-auto': (_el, id) => ocultarDeudaAuto(id),
         'restaurar-deuda-auto': (_el, id) => restaurarDeudaAuto(id),
+        'separar-deuda-auto': (_el, id) => separarDeudaAuto(id),
+        'reagrupar-deuda-auto': (_el, id) => reagruparDeudaAuto(id),
         'toggle-deudas-ocultas': (el) => toggleDeudasOcultas(el)
     });
 
@@ -3518,12 +3542,22 @@ function renderizarListaPasivos(pasivos, saldoReal) {
         const detalle = Array.isArray(calculo.detallePorMes) ? calculo.detallePorMes : [];
         const detalleHTML = renderizarDetalleMesesPasivoHTML(detalle, idAttr, false);
 
-        const badgeHTML = d.estado === 'confirmada'
+        const badgeEstadoHTML = d.estado === 'confirmada'
             ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200"><i class="fa-solid fa-check"></i> Confirmada</span>'
             : '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200"><i class="fa-solid fa-wand-magic-sparkles"></i> Detectada automáticamente</span>';
 
+        const badgeEntidadHTML = d.tipoAgrupacion === 'entidad'
+            ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-100 text-violet-800 border border-violet-200"><i class="fa-solid fa-layer-group"></i> Agrupada por "${escapeHTML(d.nombre)}"</span>`
+            : '';
+
+        const badgeHTML = `<div class="flex flex-wrap items-center gap-1">${badgeEstadoHTML}${badgeEntidadHTML}</div>`;
+
         const btnConfirmarHTML = d.estado === 'nueva'
             ? `<button type="button" data-accion="confirmar-deuda-auto" data-id="${idAttr}" class="inline-flex items-center gap-1 text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-1 rounded-lg text-[11px] font-bold transition" title="Confirmar deuda en mi lista" aria-label="Confirmar deuda en mi lista"><i class="fa-solid fa-check"></i> Confirmar</button>`
+            : '';
+
+        const btnSepararHTML = d.tipoAgrupacion === 'entidad'
+            ? `<button type="button" data-accion="separar-deuda-auto" data-id="${idAttr}" class="inline-flex items-center gap-1 text-violet-700 hover:text-violet-900 bg-violet-50 hover:bg-violet-100 border border-violet-200 px-2 py-1 rounded-lg text-[11px] font-bold transition" title="Separar en planes individuales" aria-label="Separar deuda agrupada"><i class="fa-solid fa-code-branch"></i> Separar</button>`
             : '';
 
         const div = document.createElement('div');
@@ -3536,6 +3570,7 @@ function renderizarListaPasivos(pasivos, saldoReal) {
                 </div>
                 <div class="flex items-center gap-1 shrink-0 flex-wrap">
                     ${btnConfirmarHTML}
+                    ${btnSepararHTML}
                     <button type="button" data-accion="exportar-pasivo-excel" data-id="${idAttr}" class="text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 p-1.5 rounded-lg text-xs transition" title="Exportar deuda a Excel" aria-label="Exportar deuda a Excel">
                         <i class="fa-solid fa-file-excel"></i>
                     </button>
@@ -3657,6 +3692,31 @@ function renderizarListaPasivos(pasivos, saldoReal) {
             </div>
         `;
         pasivosList.appendChild(seccionOcultas);
+    }
+
+    const prefsAuto = asegurarPasivosAutoPrefs();
+    const separados = Array.isArray(prefsAuto.separados) ? prefsAuto.separados : [];
+    if (separados.length > 0) {
+        const chipsHTML = separados.map(clave => {
+            const claveStr = String(clave);
+            const idAttr = escapeHTML(claveStr);
+            const etiqueta = claveStr.startsWith('entidad:')
+                ? claveStr.slice('entidad:'.length).replace(/^\w/, c => c.toUpperCase())
+                : claveStr;
+            return `
+                <button type="button" data-accion="reagrupar-deuda-auto" data-id="${idAttr}" class="inline-flex items-center gap-1 px-2.5 py-1 bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 rounded-full text-[11px] font-semibold transition" title="Volver a agrupar por ${escapeHTML(etiqueta)}" aria-label="Volver a agrupar ${escapeHTML(etiqueta)}">
+                    <i class="fa-solid fa-layer-group"></i> ${escapeHTML(etiqueta)}
+                </button>
+            `;
+        }).join('');
+
+        const seccionSeparados = document.createElement('div');
+        seccionSeparados.className = 'pt-2 border-t border-gray-200 flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500';
+        seccionSeparados.innerHTML = `
+            <span class="font-semibold">Agrupaciones separadas (volver a agrupar):</span>
+            ${chipsHTML}
+        `;
+        pasivosList.appendChild(seccionSeparados);
     }
 }
 

@@ -103,6 +103,9 @@ export function normalizarBase(data, basePorDefecto = {}) {
             : [],
         ocultos: Array.isArray(prefsFuente.ocultos)
             ? prefsFuente.ocultos.filter(c => typeof c === 'string' && c.trim() !== '').map(c => c.trim())
+            : [],
+        separados: Array.isArray(prefsFuente.separados)
+            ? prefsFuente.separados.filter(c => typeof c === 'string' && c.trim() !== '').map(c => c.trim())
             : []
     };
 

@@ -396,17 +396,45 @@ export function extraerNombreBaseCuota(concepto) {
     return colapsado || original.replace(/\s+/g, ' ').trim();
 }
 
+const STOPWORDS_ENTIDAD = new Set([
+    'cuota', 'cuotas', 'compra', 'compras', 'pago', 'pagos', 'plan',
+    'deuda', 'deudas', 'el', 'la', 'los', 'las', 'de', 'del', 'un', 'una'
+]);
+
 /**
- * Detecta y agrupa automáticamente cuotas impagas que no estén cubiertas
- * por ninguna regla manual de pasivos, evitando duplicados.
+ * Extrae el primer token significativo de entidad/persona de un concepto,
+ * ignorando separadores, tokens cortos (< 2) y palabras vacías.
  *
- * @param {Object} gastosPorMes Mapa { 'YYYY-MM': Array<Gasto> }
- * @param {Array<Object>} [reglasManuales=[]] Reglas manuales de db.pasivos
- * @param {{confirmados?: Array<string>, ocultos?: Array<string>}} [prefs={}]
+ * @param {string} nombre
+ * @returns {string} Token normalizado o '' si no hay ninguno válido
+ */
+export function extraerTokenEntidad(nombre) {
+    if (typeof nombre !== 'string') return '';
+    const partes = nombre.trim().split(/[\s\-:/]+/);
+    for (const parte of partes) {
+        const norm = normalizarTexto(parte);
+        if (norm.length < 2) continue;
+        if (STOPWORDS_ENTIDAD.has(norm)) continue;
+        return norm;
+    }
+    return '';
+}
+
+/**
+ * Detecta automáticamente deudas de cuotas pendientes agrupadas por `grupoId`
+ * (con respaldo por nombre base normalizado) y, en una segunda pasada, fusiona
+ * múltiples planes que comparten la misma entidad/persona salvo que figuren en
+ * `prefs.separados`. Excluye cuotas pagadas y cuotas ya cubiertas por reglas
+ * manuales de `db.pasivos`.
+ *
+ * @param {Object<string, Array>} gastosPorMes
+ * @param {Array<{keyword?:string, excluidos?:Array}>} [reglasManuales=[]]
+ * @param {{confirmados?: Array<string>, ocultos?: Array<string>, separados?: Array<string>}} [prefs={}]
  * @returns {Array<{
  *   clave: string,
  *   origen: 'auto',
  *   nombre: string,
+ *   tipoAgrupacion?: 'entidad',
  *   estado: 'nueva'|'confirmada'|'oculta',
  *   calculo: { totalDeuda: number, cuotasRestantes: number, detallePorMes: Array }
  * }>}
@@ -439,6 +467,11 @@ export function detectarDeudasAutomaticas(gastosPorMes, reglasManuales = [], pre
     const ocultosSet = new Set(
         Array.isArray(prefs?.ocultos)
             ? prefs.ocultos.filter(c => typeof c === 'string' && c.trim() !== '').map(c => c.trim())
+            : []
+    );
+    const separadosSet = new Set(
+        Array.isArray(prefs?.separados)
+            ? prefs.separados.filter(c => typeof c === 'string' && c.trim() !== '').map(c => c.trim())
             : []
     );
 
@@ -512,6 +545,64 @@ export function detectarDeudasAutomaticas(gastosPorMes, reglasManuales = [], pre
         }
     }
 
+    // Pasada 2: agrupar múltiples planes que comparten entidad/persona
+    const porEntidad = new Map();
+    for (const grupo of grupos.values()) {
+        const tokenNorm = extraerTokenEntidad(grupo.nombre);
+        if (!tokenNorm) continue;
+        let lista = porEntidad.get(tokenNorm);
+        if (!lista) {
+            lista = [];
+            porEntidad.set(tokenNorm, lista);
+        }
+        lista.push(grupo);
+    }
+
+    for (const [tokenNorm, lista] of porEntidad.entries()) {
+        const claveEntidad = `entidad:${tokenNorm}`;
+        if (lista.length < 2 || separadosSet.has(claveEntidad)) continue;
+
+        const nombreCapitalizado = tokenNorm.charAt(0).toUpperCase() + tokenNorm.slice(1);
+        const mesesFusion = new Map();
+        let totalDeuda = 0;
+        let cuotasRestantes = 0;
+
+        for (const g of lista) {
+            grupos.delete(g.clave);
+            totalDeuda += g.totalDeuda;
+            cuotasRestantes += g.cuotasRestantes;
+
+            for (const [mesKey, mesDet] of g.mesesMap.entries()) {
+                let destino = mesesFusion.get(mesKey);
+                if (!destino) {
+                    destino = {
+                        mes: mesKey,
+                        subtotal: 0,
+                        cantidad: 0,
+                        items: []
+                    };
+                    mesesFusion.set(mesKey, destino);
+                }
+                destino.subtotal += mesDet.subtotal;
+                destino.cantidad += mesDet.cantidad;
+                destino.items.push(...mesDet.items);
+            }
+        }
+
+        const mesesOrdenadosFusion = new Map(
+            Array.from(mesesFusion.entries()).sort((a, b) => a[0].localeCompare(b[0]))
+        );
+
+        grupos.set(claveEntidad, {
+            clave: claveEntidad,
+            tipoAgrupacion: 'entidad',
+            nombre: nombreCapitalizado,
+            totalDeuda,
+            cuotasRestantes,
+            mesesMap: mesesOrdenadosFusion
+        });
+    }
+
     const resultado = [];
     for (const grupo of grupos.values()) {
         const estado = ocultosSet.has(grupo.clave)
@@ -521,6 +612,7 @@ export function detectarDeudasAutomaticas(gastosPorMes, reglasManuales = [], pre
             clave: grupo.clave,
             origen: 'auto',
             nombre: grupo.nombre,
+            ...(grupo.tipoAgrupacion ? { tipoAgrupacion: grupo.tipoAgrupacion } : {}),
             estado,
             calculo: {
                 totalDeuda: grupo.totalDeuda,
