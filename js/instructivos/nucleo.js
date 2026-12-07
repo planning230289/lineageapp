@@ -11,7 +11,7 @@ export const CATEGORIAS_INSTRUCTIVOS = [
     { id: 'todas', nombre: 'Todas las Guías', icono: 'fa-solid fa-list-check' },
     { id: 'inicio', nombre: 'Ciclo Mensual y Básico', icono: 'fa-solid fa-arrows-rotate' },
     { id: 'operaciones', nombre: 'Compras y Gastos', icono: 'fa-solid fa-cart-shopping' },
-    { id: 'tarjetas', nombre: 'Cuotas y Pasivos', icono: 'fa-solid fa-credit-card' },
+    { id: 'tarjetas', nombre: 'Cuotas y Deudas', icono: 'fa-solid fa-credit-card' },
     { id: 'avanzado', nombre: 'Proyecciones y Nube', icono: 'fa-solid fa-cloud-arrow-up' }
 ];
 
@@ -94,7 +94,7 @@ export const INSTRUCTIVOS_DATA = [
     {
         id: 'cuotas-planes',
         categoria: 'tarjetas',
-        categoriaNombre: 'Cuotas y Pasivos',
+        categoriaNombre: 'Cuotas y Deudas',
         titulo: 'Compras en Cuotas y Edición de Planes',
         subtitulo: 'Distribución inteligente en meses futuros, cuotas variables y edición segura.',
         icono: 'fa-solid fa-credit-card',
@@ -166,56 +166,56 @@ export const INSTRUCTIVOS_DATA = [
     {
         id: 'pasivos-deudas',
         categoria: 'tarjetas',
-        categoriaNombre: 'Cuotas y Pasivos',
-        titulo: 'Control de Pasivos y Precancelación',
-        subtitulo: 'Consolidación de deudas por palabra clave y cálculo de capacidad de rescate.',
+        categoriaNombre: 'Cuotas y Deudas',
+        titulo: 'Control de Deudas y Cancelación Anticipada',
+        subtitulo: 'Detección automática de cuotas pendientes, agrupaciones manuales y capacidad de pago.',
         icono: 'fa-solid fa-hand-holding-dollar',
         colorBadge: 'bg-rose-100 text-rose-800 border-rose-200',
         tabDestino: 'pasivos',
-        botonTexto: 'Ir a Pasivos',
-        keywords: ['pasivos', 'deudas', 'prestamos', 'precancelacion', 'keyword', 'palabra clave', 'rescate'],
-        resumen: 'Agrupá todas las cuotas de un préstamo o tarjeta mediante una palabra clave para conocer tu pasivo total acumulado y evaluar si tu saldo actual alcanza para cancelarlo hoy.',
+        botonTexto: 'Ir a Deudas',
+        keywords: ['pasivos', 'deudas', 'prestamos', 'precancelar', 'precancelacion', 'keyword', 'palabra clave', 'rescate', 'automatica', 'ocultar'],
+        resumen: 'Visualizá todas tus deudas en cuotas detectadas automáticamente o agrupadas por palabra clave, revisá el desglose mes a mes y evaluá si tu saldo actual alcanza para precancelar hoy.',
         pasos: [
             {
                 numero: 1,
-                titulo: 'Definir una regla de pasivo con palabra clave (keyword)',
-                descripcion: 'En la pestaña "Pasivos", hacé clic en "Nuevo Pasivo Consolidado". Dale un nombre legible (ej: "Préstamo Personal Banco") y una palabra clave identificatoria (ej: "Préstamo").'
+                titulo: 'Detección automática de tus compras en cuotas',
+                descripcion: 'En la pestaña "Deudas", todas tus cuotas impagas se agrupan automáticamente sin que tengas que configurar nada. Podés hacer clic en "Confirmar" para dejarla fijada en tu lista.'
             },
             {
                 numero: 2,
-                titulo: 'Detección automática en todos los meses futuros',
-                descripcion: 'El motor escanea todos tus gastos futuros buscando coincidencias con la palabra clave y totaliza la Deuda Total y las cuotas pendientes sin importar el plazo.'
+                titulo: 'Ocultar o Restaurar sin perder tus gastos',
+                descripcion: 'Si no querés ver una deuda detectada en este panel, tocá "Ocultar": solo se oculta de la vista de Deudas sin borrar tus cuotas en Gastos. Podés volver a mostrarla cuando quieras desde "Deudas ocultas" con el botón "Restaurar".'
             },
             {
                 numero: 3,
-                titulo: 'Semáforo inteligente de Precancelación',
-                descripcion: 'El sistema compara tu Deuda Total frente al Saldo Real del mes activo: si tu saldo lo cubre, verás una etiqueta verde "Saldo suficiente para precancelar"; de lo contrario, una advertencia informativa en tono ámbar.'
+                titulo: 'Agrupar deudas manualmente por palabra clave',
+                descripcion: 'Si preferís unir varias cuotas bajo un mismo nombre (ej: "Préstamo Banco"), completá "Agrupar deudas manualmente". Las cuotas cubiertas por una agrupación manual no se duplican en la detección automática.'
             },
             {
                 numero: 4,
-                titulo: 'Mantenimiento y bajas de reglas',
-                descripcion: 'Cuando termines de pagar todas las cuotas o saldes la deuda, podés eliminar la regla para mantener tu panel de pasivos limpio y enfocado.'
+                titulo: 'Semáforo de saldo para precancelar',
+                descripcion: 'El sistema compara tu Deuda Total frente al Saldo Real del mes activo y te avisa si te alcanza para precancelar hoy o cuánto falta.'
             }
         ],
-        tipDestacado: 'Usá palabras clave precisas que no coincidan accidentalmente con otros gastos cotidianos. Por ejemplo, en lugar de "Banco", usá "Crédito Auto" o "Préstamo UVA".'
+        tipDestacado: 'Usá palabras clave precisas en agrupaciones manuales para no mezclar otros gastos cotidianos. Por ejemplo, en lugar de "Banco", usá "Crédito Auto" o "Préstamo UVA".'
     },
     {
         id: 'deseos-metas',
         categoria: 'avanzado',
         categoriaNombre: 'Proyecciones y Nube',
-        titulo: 'Metas Financieras y Simulación de Ahorro',
+        titulo: 'Metas de Ahorro y Simulador',
         subtitulo: 'Proyección temporal de compras anheladas, recorte de gastos y conversión a dólares.',
         icono: 'fa-solid fa-bullseye',
         colorBadge: 'bg-cyan-100 text-cyan-800 border-cyan-200',
         tabDestino: 'deseos',
-        botonTexto: 'Ir a Deseos y Metas',
+        botonTexto: 'Ir a Metas',
         keywords: ['deseos', 'metas', 'ahorro', 'proyeccion', 'recorte', 'simulacion', 'dolares'],
         resumen: 'Planificá adquisiciones importantes (viajes, tecnología, remodelaciones): proyectá en qué mes alcanzarás cada meta según tu capacidad de ahorro y simulá recortes de gastos.',
         pasos: [
             {
                 numero: 1,
-                titulo: 'Cargar tus metas en la pestaña "Deseos"',
-                descripcion: 'Ingresá el nombre de tu meta (ej: "Notebook Nueva", "Vacaciones") y su costo estimado en Pesos ($ ARS) o Dólares (US$ USD).'
+                titulo: 'Cargar tus metas en la pestaña "Metas"',
+                descripcion: 'Ingresá lo que querés lograr o comprar (ej: "Notebook Nueva", "Vacaciones") y su monto objetivo en Pesos ($ ARS) o Dólares (US$ USD).'
             },
             {
                 numero: 2,

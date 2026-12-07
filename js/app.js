@@ -18,7 +18,29 @@ import {
     verificarConexionFirebase
 } from './db.js';
 import { crearMonitorEntorno } from './nucleo/guardias-entorno.js';
-import { calcularNetoMes, calcularGastosMes, calcularPasivoPorKeyword, formatARS, obtenerMesActual, esPagado, normalizarCategoria, normalizarTexto, aNumero, mesDesplazado, slug, parsearCuota, formatearCuota, valorCalculadoIngreso } from './calculos.js';
+import { calcularNetoMes, calcularGastosMes, calcularPasivoPorKeyword, obtenerDeudasAutomaticas, calcularFlujoCompartidosMes, formatARS, obtenerMesActual, esPagado, normalizarCategoria, normalizarTexto, aNumero, mesDesplazado, slug, parsearCuota, formatearCuota, valorCalculadoIngreso } from './calculos.js';
+import {
+    renderizarCompartidos,
+    abrirModalContactoCompartido,
+    cerrarModalContactoCompartido,
+    guardarContactoCompartido,
+    eliminarContactoCompartido,
+    abrirModalGrupoCompartido,
+    cerrarModalGrupoCompartido,
+    guardarGrupoCompartido,
+    eliminarGrupoCompartido,
+    seleccionarGrupoCompartido,
+    abrirFormGastoCompartido,
+    cerrarFormGastoCompartido,
+    actualizarParticipantesFormGasto,
+    actualizarPreviewRepartoCompartido,
+    guardarGastoCompartido,
+    eliminarMovimientoCompartido,
+    abrirModalSaldarDeuda,
+    cerrarModalSaldarDeuda,
+    confirmarSaldarDeuda,
+    compartirLiquidacionWhatsApp
+} from './compartidos.js';
 import { renderizarDeseosYProyeccion } from './deseos.js';
 import { mostrarNotificacion, notificarExito, notificarAdvertencia, notificarError, notificarInfo, manejarError } from './notificaciones.js';
 import { busEventos } from './core/eventos.js';
@@ -1730,6 +1752,9 @@ export function togglePagoGasto(id) {
     if (gasto && gasto.pasado) {
         return mostrarNotificacion('Este gasto ya fue pasado al mes siguiente.', 'info');
     }
+    if (gasto && gasto.origenCompartidoId) {
+        return mostrarNotificacion('Este gasto proviene de Compartidos y su estado se actualiza automáticamente.', 'info');
+    }
     // Se escribe SIEMPRE como booleano: es el atributo único de
     // estado en fijos, cuotas y únicos. Cualquier otro formato
     // heredado de un JSON importado se normaliza acá.
@@ -1773,14 +1798,14 @@ function actualizarEstadoFormularioPasivo(pasivo = null) {
         pasivoEditandoId = pasivo.id;
         if (inputNombre) inputNombre.value = pasivo.nombre || '';
         if (inputKeyword) inputKeyword.value = pasivo.keyword || '';
-        if (titulo) titulo.textContent = 'Editar Regla de Pasivo / Deuda';
-        if (btnSubmit) btnSubmit.textContent = 'Guardar Cambios';
+        if (titulo) titulo.textContent = 'Editar agrupación de deuda';
+        if (btnSubmit) btnSubmit.textContent = 'Guardar cambios';
         if (btnCancelar) btnCancelar.classList.remove('hidden');
     } else {
         pasivoEditandoId = null;
         if (form) form.reset();
-        if (titulo) titulo.textContent = 'Registrar Regla de Pasivo / Deuda';
-        if (btnSubmit) btnSubmit.textContent = 'Agregar Regla de Deuda';
+        if (titulo) titulo.textContent = 'Agrupar deudas manualmente';
+        if (btnSubmit) btnSubmit.textContent = 'Guardar agrupación';
         if (btnCancelar) btnCancelar.classList.add('hidden');
     }
 }
@@ -1789,7 +1814,7 @@ export function editarPasivo(id) {
     const lista = Array.isArray(db.pasivos) ? db.pasivos : [];
     const pasivo = lista.find(p => coincideId(p.id, id));
     if (!pasivo) {
-        return notificarAdvertencia('No se encontró el pasivo a editar.');
+        return notificarAdvertencia('No se encontró la agrupación de deuda a editar.');
     }
     actualizarEstadoFormularioPasivo(pasivo);
     const form = document.getElementById('form-pasivo');
@@ -1808,7 +1833,7 @@ export function guardarReglaPasivo(e) {
     const keyword = (document.getElementById('pas-keyword')?.value || '').trim().toLowerCase();
     const nombre = (document.getElementById('pas-nombre')?.value || '').trim();
     if (!nombre || !keyword) {
-        return notificarAdvertencia('Completá el nombre y la palabra clave del pasivo.');
+        return notificarAdvertencia('Completá el nombre de la deuda y la palabra clave.');
     }
     if (!Array.isArray(db.pasivos)) db.pasivos = [];
 
@@ -1825,7 +1850,7 @@ export function guardarReglaPasivo(e) {
             };
             actualizarEstadoFormularioPasivo(null);
             guardarYRenderizar();
-            notificarExito('Regla de pasivo actualizada.');
+            notificarExito('Agrupación de deuda actualizada.');
             return;
         }
         actualizarEstadoFormularioPasivo(null);
@@ -1834,7 +1859,7 @@ export function guardarReglaPasivo(e) {
     db.pasivos.push({ id: generarId(), keyword, nombre, excluidos: [] });
     actualizarEstadoFormularioPasivo(null);
     guardarYRenderizar();
-    notificarExito('Regla de pasivo agregada.');
+    notificarExito('Agrupación de deuda agregada.');
 }
 
 export function eliminarPasivo(id) {
@@ -1846,27 +1871,91 @@ export function eliminarPasivo(id) {
     guardarYRenderizar();
 }
 
+function asegurarPasivosAutoPrefs() {
+    if (!db.pasivosAutoPrefs || typeof db.pasivosAutoPrefs !== 'object' || Array.isArray(db.pasivosAutoPrefs)) {
+        db.pasivosAutoPrefs = { confirmados: [], ocultos: [] };
+    }
+    if (!Array.isArray(db.pasivosAutoPrefs.confirmados)) db.pasivosAutoPrefs.confirmados = [];
+    if (!Array.isArray(db.pasivosAutoPrefs.ocultos)) db.pasivosAutoPrefs.ocultos = [];
+    return db.pasivosAutoPrefs;
+}
+
+function confirmarDeudaAuto(clave) {
+    const key = String(clave || '').trim();
+    if (!key) return;
+    const prefs = asegurarPasivosAutoPrefs();
+    prefs.ocultos = prefs.ocultos.filter(c => c !== key);
+    if (!prefs.confirmados.includes(key)) {
+        prefs.confirmados.push(key);
+    }
+    guardarYRenderizar();
+    notificarExito('Deuda confirmada en tu lista.');
+}
+
+function ocultarDeudaAuto(clave) {
+    const key = String(clave || '').trim();
+    if (!key) return;
+    const prefs = asegurarPasivosAutoPrefs();
+    prefs.confirmados = prefs.confirmados.filter(c => c !== key);
+    if (!prefs.ocultos.includes(key)) {
+        prefs.ocultos.push(key);
+    }
+    pasivosExpandidos.delete(key);
+    guardarYRenderizar();
+    notificarInfo('Deuda ocultada. Podés restaurarla cuando quieras.');
+}
+
+function restaurarDeudaAuto(clave) {
+    const key = String(clave || '').trim();
+    if (!key) return;
+    const prefs = asegurarPasivosAutoPrefs();
+    prefs.ocultos = prefs.ocultos.filter(c => c !== key);
+    guardarYRenderizar();
+    notificarExito('Deuda restaurada a tu lista.');
+}
+
+function toggleDeudasOcultas(el) {
+    deudasOcultasExpandido = !deudasOcultasExpandido;
+    const lista = document.querySelector('[data-deudas-ocultas-lista]');
+    if (lista) {
+        lista.classList.toggle('hidden', !deudasOcultasExpandido);
+    }
+    if (el) {
+        el.setAttribute('aria-expanded', deudasOcultasExpandido ? 'true' : 'false');
+        const icono = el.querySelector('[data-deudas-ocultas-icono]');
+        if (icono) {
+            icono.textContent = deudasOcultasExpandido ? '▲' : '▼';
+        }
+    }
+}
+
 export function actualizarPasivosConsolidados() {
     const lista = Array.isArray(db.pasivos) ? db.pasivos : [];
+    const autoVisibles = obtenerDeudasAutomaticas().filter(d => d.estado !== 'oculta');
     renderizarTodo();
-    if (lista.length === 0) {
-        return notificarInfo('No hay pasivos consolidados registrados.');
+    const totalGrupos = lista.length + autoVisibles.length;
+    if (totalGrupos === 0) {
+        return notificarInfo('No hay deudas pendientes registradas.');
     }
     let totalCuotas = 0;
     let totalDeuda = 0;
+    autoVisibles.forEach(d => {
+        totalCuotas += d.calculo.cuotasRestantes;
+        totalDeuda += d.calculo.totalDeuda;
+    });
     lista.forEach(p => {
         const calc = calcularPasivoPorKeyword(p.keyword, p.excluidos);
         totalCuotas += calc.cuotasRestantes;
         totalDeuda += calc.totalDeuda;
     });
-    notificarExito(`Pasivos actualizados (${lista.length} ${lista.length === 1 ? 'regla' : 'reglas'}, ${totalCuotas} ${totalCuotas === 1 ? 'cuota pendiente' : 'cuotas pendientes'}, ${formatARS(totalDeuda)}).`);
+    notificarExito(`Deudas actualizadas (${totalGrupos} ${totalGrupos === 1 ? 'deuda' : 'deudas'}, ${totalCuotas} ${totalCuotas === 1 ? 'cuota pendiente' : 'cuotas pendientes'}, ${formatARS(totalDeuda)}).`);
 }
 
 function actualizarPasivoIndividual(id) {
     const lista = Array.isArray(db.pasivos) ? db.pasivos : [];
     const pasivo = lista.find(p => coincideId(p.id, id));
     if (!pasivo) {
-        return notificarAdvertencia('No se encontró el pasivo a actualizar.');
+        return notificarAdvertencia('No se encontró la deuda a actualizar.');
     }
     renderizarTodo();
     const calc = calcularPasivoPorKeyword(pasivo.keyword, pasivo.excluidos);
@@ -1880,7 +1969,7 @@ function excluirConceptoPasivo(pasivoId, gastoId) {
     const lista = Array.isArray(db.pasivos) ? db.pasivos : [];
     const pasivo = lista.find(p => coincideId(p.id, pasivoId));
     if (!pasivo) {
-        return notificarAdvertencia('No se encontró el pasivo.');
+        return notificarAdvertencia('No se encontró la agrupación de deuda.');
     }
     if (!Array.isArray(pasivo.excluidos)) {
         pasivo.excluidos = [];
@@ -1890,19 +1979,19 @@ function excluirConceptoPasivo(pasivoId, gastoId) {
         pasivo.excluidos.push(gastoKey);
     }
     guardarYRenderizar();
-    notificarInfo('Concepto excluido del pasivo. Podés restaurarlo cuando quieras.');
+    notificarInfo('Cuota quitada de esta agrupación. Podés restaurarla cuando quieras.');
 }
 
 function restaurarExcluidosPasivo(id) {
     const lista = Array.isArray(db.pasivos) ? db.pasivos : [];
     const pasivo = lista.find(p => coincideId(p.id, id));
     if (!pasivo) {
-        return notificarAdvertencia('No se encontró el pasivo.');
+        return notificarAdvertencia('No se encontró la agrupación de deuda.');
     }
     const cantidad = Array.isArray(pasivo.excluidos) ? pasivo.excluidos.length : 0;
     pasivo.excluidos = [];
     guardarYRenderizar();
-    notificarExito(`Se restauraron ${cantidad} ${cantidad === 1 ? 'concepto excluido' : 'conceptos excluidos'} en ${pasivo.nombre}.`);
+    notificarExito(`Se restauraron ${cantidad} ${cantidad === 1 ? 'cuota excluida' : 'cuotas excluidas'} en ${pasivo.nombre}.`);
 }
 
 export function guardarDeseo(e) {
@@ -2062,12 +2151,12 @@ export function cambiarTab(tabId) {
     document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
     const tabEl = document.getElementById('tab-' + tabId);
     if (tabEl) tabEl.classList.add('active');
-    ['resumen', 'ingresos', 'gastos', 'compras', 'pasivos', 'deseos', 'anual', 'instructivos'].forEach(t => {
+    ['resumen', 'ingresos', 'gastos', 'compras', 'compartidos', 'pasivos', 'deseos', 'anual', 'instructivos'].forEach(t => {
         const btn = document.getElementById('nav-' + t);
         if (btn) {
             btn.className = (t === tabId) 
-                ? "flex flex-col md:flex-row md:gap-1.5 items-center justify-center text-indigo-600 focus:outline-none py-1 md:py-1.5 md:px-3 md:rounded-lg font-bold" 
-                : "flex flex-col md:flex-row md:gap-1.5 items-center justify-center text-gray-400 hover:text-indigo-600 focus:outline-none py-1 md:py-1.5 md:px-3 md:rounded-lg";
+                ? "flex flex-col md:flex-row md:gap-1.5 items-center justify-center text-indigo-600 focus:outline-none py-1 md:py-1.5 md:px-3 md:rounded-lg font-bold shrink-0" 
+                : "flex flex-col md:flex-row md:gap-1.5 items-center justify-center text-gray-400 hover:text-indigo-600 focus:outline-none py-1 md:py-1.5 md:px-3 md:rounded-lg shrink-0";
         }
     });
     window.scrollTo(0, 0);
@@ -2075,6 +2164,7 @@ export function cambiarTab(tabId) {
     if (tabId === 'anual') setTimeout(renderizarGraficoAnual, 50);
     if (tabId === 'deseos') setTimeout(renderizarDeseosYProyeccion, 50);
     if (tabId === 'compras') setTimeout(renderizarCompras, 50);
+    if (tabId === 'compartidos') setTimeout(renderizarCompartidos, 50);
     if (tabId === 'instructivos') setTimeout(renderizarInstructivos, 50);
 }
 
@@ -2326,7 +2416,9 @@ function renderizarTotalesGastos(ingCalc, gasCalc) {
     const gastosSueldoEl = document.getElementById('gastos-sueldo-neto');
     if (gastosSueldoEl) gastosSueldoEl.innerText = formatARS(ingCalc.neto);
     const gastosDispEl = document.getElementById('gastos-saldo-disponible');
-    if (gastosDispEl) gastosDispEl.innerText = formatARS(ingCalc.neto - gasCalc.pagado);
+    const flujoCompartidos = calcularFlujoCompartidosMes(obtenerMesActual());
+    const disponibleCaja = ingCalc.neto - gasCalc.pagado + flujoCompartidos.impactoCajaMes;
+    if (gastosDispEl) gastosDispEl.innerText = formatARS(disponibleCaja);
     const totGen = document.getElementById('gastos-tot-general');
     if (totGen) totGen.innerText = formatARS(gasCalc.total);
     const totPag = document.getElementById('gastos-tot-pagado');
@@ -2407,6 +2499,10 @@ function renderizarListaGastos(gastosFiltrados, gasCalc) {
             : (g.origenMes ? `<p class="text-[9px] text-gray-400 mt-0.5">Desde: ${escapeHTML(g.origenMes)}</p>` : '');
         const pasadoTxt = pasado ? `<p class="text-[9px] text-amber-700 mt-0.5">Pasado → ${escapeHTML(g.pasadoAMes || '')}</p>` : '';
         const desestimadoTxt = desestimado ? `<p class="text-[9px] text-gray-500 mt-0.5 italic">Desestimado (no cuenta)</p>` : '';
+        const esCompartido = Boolean(g.origenCompartidoId);
+        const badgeCompartido = esCompartido
+            ? '<span class="inline-flex items-center px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-700 text-[9px] font-bold ml-1 align-middle">Compartido</span>'
+            : '';
 
         item.draggable = true;
         item.dataset.gastoId = g.id;
@@ -2425,7 +2521,7 @@ function renderizarListaGastos(gastosFiltrados, gasCalc) {
         item.innerHTML = `
             <div class="flex justify-between items-center gap-2">
                 <div class="min-w-0 flex-1">
-                    <p class="font-bold text-xs ${pagado || pasado || desestimado ? 'line-through text-gray-400' : 'text-gray-800'} truncate">${concepto}</p>
+                    <p class="font-bold text-xs ${pagado || pasado || desestimado ? 'line-through text-gray-400' : 'text-gray-800'} truncate">${concepto}${badgeCompartido}</p>
                     <p class="text-[10px] text-gray-500">${etiquetaConFecha}</p>
                     ${origenTxt}
                     ${pasadoTxt}
@@ -2453,9 +2549,15 @@ function renderizarListaGastos(gastosFiltrados, gasCalc) {
                         <i class="fa-solid fa-arrow-down mr-1"></i> Bajar
                     </button>
                 </div>
+                ${esCompartido ? `
+                <button draggable="false" type="button" disabled class="w-full py-2 min-h-[44px] mb-1 bg-gray-100 text-gray-400 rounded-xl text-xs font-bold text-left px-3 cursor-not-allowed" title="Gestionado desde Compartidos">
+                    <i class="fa-solid fa-lock mr-2"></i> Pagado gestionado en Compartidos
+                </button>
+                ` : `
                 <button draggable="false" data-accion="toggle-pago" data-id="${idAttr}" class="w-full py-2 min-h-[44px] mb-1 ${pagado ? 'bg-amber-50 hover:bg-amber-100 text-amber-700' : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'} rounded-xl text-xs font-bold transition text-left px-3" aria-label="${pagado ? 'Marcar como pendiente' : 'Marcar como pagado'}">
                     <i class="fa-solid ${pagado ? 'fa-rotate-left' : 'fa-check'} mr-2"></i> ${pagado ? 'Marcar como pendiente' : 'Marcar como pagado'}
                 </button>
+                `}
                 ${!esCuotas ? `
                 <button draggable="false" data-accion="editar-gasto" data-id="${idAttr}" class="w-full py-2 min-h-[44px] mb-1 bg-indigo-50 hover:bg-indigo-100 rounded-xl text-xs font-bold text-indigo-700 transition text-left px-3" aria-label="Editar gasto">
                     <i class="fa-solid fa-pen mr-2"></i> Editar
@@ -3253,6 +3355,7 @@ document.addEventListener('click', (e) => {
 
 // 5.B.8. Renderizar lista de pasivos
 const pasivosExpandidos = new Set();
+let deudasOcultasExpandido = false;
 
 function formatearMesAnioPasivo(mesKey) {
     const partes = String(mesKey || '').split('-');
@@ -3286,27 +3389,41 @@ function togglePasivoDetalle(el, id) {
 function exportarPasivoIndividualExcel(id) {
     const lista = Array.isArray(db.pasivos) ? db.pasivos : [];
     const pasivo = lista.find(p => coincideId(p.id, id));
-    if (!pasivo) {
-        return notificarAdvertencia('No se encontró el pasivo a exportar.');
+    if (pasivo) {
+        const calculo = calcularPasivoPorKeyword(pasivo.keyword, pasivo.excluidos);
+        const nombreSlug = slug(pasivo.nombre || 'deuda') || 'deuda';
+        descargarExcelPasivos([{ nombre: pasivo.nombre, keyword: pasivo.keyword, calculo }], `deuda-${nombreSlug}.xls`);
+        notificarExito('Excel de la deuda descargado.');
+        return;
     }
-    const calculo = calcularPasivoPorKeyword(pasivo.keyword, pasivo.excluidos);
-    const nombreSlug = slug(pasivo.nombre || 'pasivo') || 'pasivo';
-    descargarExcelPasivos([{ nombre: pasivo.nombre, keyword: pasivo.keyword, calculo }], `pasivo-${nombreSlug}.xls`);
-    notificarExito('Excel del pasivo descargado.');
+
+    const deudaAuto = obtenerDeudasAutomaticas().find(d => d.clave === String(id));
+    if (!deudaAuto) {
+        return notificarAdvertencia('No se encontró la deuda a exportar.');
+    }
+    const nombreSlug = slug(deudaAuto.nombre || 'deuda') || 'deuda';
+    descargarExcelPasivos([{ nombre: deudaAuto.nombre, keyword: 'Detección automática', calculo: deudaAuto.calculo }], `deuda-${nombreSlug}.xls`);
+    notificarExito('Excel de la deuda descargado.');
 }
 
 function exportarTodosPasivosExcel() {
+    const autoVisibles = obtenerDeudasAutomaticas().filter(d => d.estado !== 'oculta');
     const lista = Array.isArray(db.pasivos) ? db.pasivos : [];
-    if (lista.length === 0) {
-        return notificarInfo('No hay pasivos consolidados para exportar.');
+    if (autoVisibles.length === 0 && lista.length === 0) {
+        return notificarInfo('No hay deudas pendientes para exportar.');
     }
-    const datos = lista.map(p => ({
+    const datosAuto = autoVisibles.map(d => ({
+        nombre: d.nombre,
+        keyword: d.estado === 'confirmada' ? 'Automática (Confirmada)' : 'Detectada automáticamente',
+        calculo: d.calculo
+    }));
+    const datosManuales = lista.map(p => ({
         nombre: p.nombre,
         keyword: p.keyword,
         calculo: calcularPasivoPorKeyword(p.keyword, p.excluidos)
     }));
-    descargarExcelPasivos(datos, 'pasivos-consolidados.xls');
-    notificarExito('Excel de pasivos consolidados descargado.');
+    descargarExcelPasivos([...datosAuto, ...datosManuales], 'deudas-pendientes.xls');
+    notificarExito('Excel de deudas descargado.');
 }
 
 function exportarGastosMesExcel() {
@@ -3332,6 +3449,38 @@ function exportarGastosMesExcel() {
     notificarExito('Excel de gastos del mes descargado.');
 }
 
+function renderizarDetalleMesesPasivoHTML(detalle, idAttr, permitirExcluir = false) {
+    if (!Array.isArray(detalle) || detalle.length === 0) {
+        return '<p class="text-[11px] text-gray-500 italic px-1">No hay cuotas pendientes para esta deuda.</p>';
+    }
+    return detalle.map(m => {
+        const itemsHTML = (m.items || []).map(item => {
+            const puedeExcluir = permitirExcluir && item.id !== null && item.id !== undefined && String(item.id) !== '';
+            const btnExcluir = puedeExcluir
+                ? `<button type="button" data-accion="excluir-concepto-pasivo" data-pasivo-id="${idAttr}" data-gasto-id="${escapeHTML(String(item.id))}" class="text-gray-400 hover:text-red-600 hover:bg-red-50 p-1 rounded transition shrink-0" title="Quitar de esta agrupación" aria-label="Quitar cuota de esta agrupación"><i class="fa-solid fa-xmark"></i></button>`
+                : '';
+            return `
+                <div class="flex justify-between items-center gap-2 text-[11px] py-1 border-b border-gray-100 last:border-b-0">
+                    <span class="text-gray-700 truncate">${escapeHTML(item.concepto)}</span>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <span class="font-mono text-gray-900">${formatARS(item.monto)}</span>
+                        ${btnExcluir}
+                    </div>
+                </div>
+            `;
+        }).join('');
+        return `
+            <div class="bg-white rounded-lg border border-gray-200 p-2 space-y-1">
+                <div class="flex flex-wrap justify-between items-center gap-1 text-[11px] font-bold text-gray-800 pb-1 border-b border-gray-100">
+                    <span>${escapeHTML(formatearMesAnioPasivo(m.mes))} <span class="font-normal text-gray-500">(${m.cantidad} ${m.cantidad === 1 ? 'cuota' : 'cuotas'})</span></span>
+                    <span class="font-mono text-indigo-700">${formatARS(m.subtotal)}</span>
+                </div>
+                <div>${itemsHTML}</div>
+            </div>
+        `;
+    }).join('');
+}
+
 function renderizarListaPasivos(pasivos, saldoReal) {
     const pasivosList = document.getElementById('lista-pasivos-consolidados');
     if (!pasivosList) return;
@@ -3344,8 +3493,77 @@ function renderizarListaPasivos(pasivos, saldoReal) {
         'toggle-pasivo-detalle': (el, id) => togglePasivoDetalle(el, id),
         'exportar-pasivo-excel': (_el, id) => exportarPasivoIndividualExcel(id),
         'excluir-concepto-pasivo': (el) => excluirConceptoPasivo(el.dataset.pasivoId, el.dataset.gastoId),
-        'restaurar-excluidos-pasivo': (_el, id) => restaurarExcluidosPasivo(id)
+        'restaurar-excluidos-pasivo': (_el, id) => restaurarExcluidosPasivo(id),
+        'confirmar-deuda-auto': (_el, id) => confirmarDeudaAuto(id),
+        'ocultar-deuda-auto': (_el, id) => ocultarDeudaAuto(id),
+        'restaurar-deuda-auto': (_el, id) => restaurarDeudaAuto(id),
+        'toggle-deudas-ocultas': (el) => toggleDeudasOcultas(el)
     });
+
+    const deudasAuto = obtenerDeudasAutomaticas();
+    const autoVisibles = deudasAuto.filter(d => d.estado !== 'oculta');
+    const autoOcultas = deudasAuto.filter(d => d.estado === 'oculta');
+
+    if (autoVisibles.length === 0 && pasivos.length === 0 && autoOcultas.length === 0) {
+        pasivosList.innerHTML = '<p class="text-xs text-gray-500 italic py-2">No tenés cuotas pendientes ni agrupaciones de deuda registradas.</p>';
+        return;
+    }
+
+    autoVisibles.forEach(d => {
+        const calculo = d.calculo;
+        const alcanza = saldoReal >= calculo.totalDeuda;
+        const claveStr = String(d.clave);
+        const idAttr = escapeHTML(claveStr);
+        const expandido = pasivosExpandidos.has(claveStr);
+        const detalle = Array.isArray(calculo.detallePorMes) ? calculo.detallePorMes : [];
+        const detalleHTML = renderizarDetalleMesesPasivoHTML(detalle, idAttr, false);
+
+        const badgeHTML = d.estado === 'confirmada'
+            ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200"><i class="fa-solid fa-check"></i> Confirmada</span>'
+            : '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200"><i class="fa-solid fa-wand-magic-sparkles"></i> Detectada automáticamente</span>';
+
+        const btnConfirmarHTML = d.estado === 'nueva'
+            ? `<button type="button" data-accion="confirmar-deuda-auto" data-id="${idAttr}" class="inline-flex items-center gap-1 text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-1 rounded-lg text-[11px] font-bold transition" title="Confirmar deuda en mi lista" aria-label="Confirmar deuda en mi lista"><i class="fa-solid fa-check"></i> Confirmar</button>`
+            : '';
+
+        const div = document.createElement('div');
+        div.className = 'bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-2';
+        div.innerHTML = `
+            <div class="flex flex-wrap justify-between items-start gap-2">
+                <div class="min-w-0 flex-1 space-y-1">
+                    <span class="font-bold text-xs text-gray-800 block truncate">${escapeHTML(d.nombre)}</span>
+                    ${badgeHTML}
+                </div>
+                <div class="flex items-center gap-1 shrink-0 flex-wrap">
+                    ${btnConfirmarHTML}
+                    <button type="button" data-accion="exportar-pasivo-excel" data-id="${idAttr}" class="text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 p-1.5 rounded-lg text-xs transition" title="Exportar deuda a Excel" aria-label="Exportar deuda a Excel">
+                        <i class="fa-solid fa-file-excel"></i>
+                    </button>
+                    <button type="button" data-accion="ocultar-deuda-auto" data-id="${idAttr}" class="inline-flex items-center gap-1 text-gray-500 hover:text-gray-800 hover:bg-gray-200/70 px-2 py-1 rounded-lg text-[11px] font-semibold transition" title="Ocultar deuda detectada (no borra tus cuotas)" aria-label="Ocultar deuda">
+                        <i class="fa-solid fa-eye-slash"></i> Ocultar
+                    </button>
+                </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-gray-200">
+                <div><span class="text-[10px] text-gray-500 block">Cuotas Pendientes</span><span class="font-mono font-bold">${calculo.cuotasRestantes} ${calculo.cuotasRestantes === 1 ? 'cuota' : 'cuotas'}</span></div>
+                <div class="text-right"><span class="text-[10px] text-gray-500 block">Deuda Total</span><span class="font-mono font-bold text-red-600 text-sm">${formatARS(calculo.totalDeuda)}</span></div>
+            </div>
+            <div class="text-[10px] p-2 rounded-lg ${alcanza ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}">
+                ${alcanza ? '✔ Te alcanza el saldo actual para cancelar esta deuda hoy.' : '⚠ Tu saldo actual todavía no cubre el total de esta deuda.'}
+            </div>
+            <div>
+                <button type="button" data-accion="toggle-pasivo-detalle" data-id="${idAttr}" aria-expanded="${expandido ? 'true' : 'false'}" class="w-full flex items-center justify-between px-2.5 py-2 bg-white hover:bg-gray-100 rounded-lg border border-gray-200 text-[11px] font-semibold text-gray-700 transition">
+                    <span>Desglose por mes (${detalle.length} ${detalle.length === 1 ? 'mes' : 'meses'})</span>
+                    <span data-pasivo-icono class="text-[10px] text-gray-400">${expandido ? '▲' : '▼'}</span>
+                </button>
+                <div data-pasivo-detalle="${idAttr}" class="${expandido ? '' : 'hidden'} mt-2 space-y-2">
+                    ${detalleHTML}
+                </div>
+            </div>
+        `;
+        pasivosList.appendChild(div);
+    });
+
     pasivos.forEach(p => {
         const excluidos = Array.isArray(p.excluidos) ? p.excluidos : [];
         const calculo = calcularPasivoPorKeyword(p.keyword, excluidos);
@@ -3354,42 +3572,14 @@ function renderizarListaPasivos(pasivos, saldoReal) {
         const idAttr = escapeHTML(idStr);
         const expandido = pasivosExpandidos.has(idStr);
         const detalle = Array.isArray(calculo.detallePorMes) ? calculo.detallePorMes : [];
-
-        const detalleHTML = detalle.length > 0
-            ? detalle.map(m => {
-                const itemsHTML = (m.items || []).map(item => {
-                    const puedeExcluir = item.id !== null && item.id !== undefined && String(item.id) !== '';
-                    const btnExcluir = puedeExcluir
-                        ? `<button type="button" data-accion="excluir-concepto-pasivo" data-pasivo-id="${idAttr}" data-gasto-id="${escapeHTML(String(item.id))}" class="text-gray-400 hover:text-red-600 hover:bg-red-50 p-1 rounded transition shrink-0" title="Excluir del consolidado" aria-label="Excluir concepto del consolidado"><i class="fa-solid fa-xmark"></i></button>`
-                        : '';
-                    return `
-                        <div class="flex justify-between items-center gap-2 text-[11px] py-1 border-b border-gray-100 last:border-b-0">
-                            <span class="text-gray-700 truncate">${escapeHTML(item.concepto)}</span>
-                            <div class="flex items-center gap-1.5 shrink-0">
-                                <span class="font-mono text-gray-900">${formatARS(item.monto)}</span>
-                                ${btnExcluir}
-                            </div>
-                        </div>
-                    `;
-                }).join('');
-                return `
-                    <div class="bg-white rounded-lg border border-gray-200 p-2 space-y-1">
-                        <div class="flex flex-wrap justify-between items-center gap-1 text-[11px] font-bold text-gray-800 pb-1 border-b border-gray-100">
-                            <span>${escapeHTML(formatearMesAnioPasivo(m.mes))} <span class="font-normal text-gray-500">(${m.cantidad} ${m.cantidad === 1 ? 'cuota' : 'cuotas'})</span></span>
-                            <span class="font-mono text-indigo-700">${formatARS(m.subtotal)}</span>
-                        </div>
-                        <div>${itemsHTML}</div>
-                    </div>
-                `;
-            }).join('')
-            : '<p class="text-[11px] text-gray-500 italic px-1">No hay cuotas pendientes para este pasivo.</p>';
+        const detalleHTML = renderizarDetalleMesesPasivoHTML(detalle, idAttr, true);
 
         const bloqueExcluidosHTML = excluidos.length > 0
             ? `
                 <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-indigo-50/70 border border-indigo-100 rounded-lg px-2.5 py-1.5">
-                    <span class="text-indigo-700">${excluidos.length} ${excluidos.length === 1 ? 'concepto excluido' : 'conceptos excluidos'}</span>
-                    <button type="button" data-accion="restaurar-excluidos-pasivo" data-id="${idAttr}" class="inline-flex items-center gap-1 text-indigo-700 hover:text-indigo-900 font-bold underline decoration-indigo-300 transition" title="Restaurar conceptos excluidos" aria-label="Restaurar conceptos excluidos">
-                        <i class="fa-solid fa-rotate-left"></i> Restaurar excluidos (${excluidos.length})
+                    <span class="text-indigo-700">${excluidos.length} ${excluidos.length === 1 ? 'cuota quitada' : 'cuotas quitadas'}</span>
+                    <button type="button" data-accion="restaurar-excluidos-pasivo" data-id="${idAttr}" class="inline-flex items-center gap-1 text-indigo-700 hover:text-indigo-900 font-bold underline decoration-indigo-300 transition" title="Restaurar cuotas quitadas" aria-label="Restaurar cuotas quitadas">
+                        <i class="fa-solid fa-rotate-left"></i> Restaurar quitadas (${excluidos.length})
                     </button>
                 </div>
             `
@@ -3401,29 +3591,29 @@ function renderizarListaPasivos(pasivos, saldoReal) {
             <div class="flex justify-between items-center gap-2">
                 <div class="min-w-0">
                     <span class="font-bold text-xs text-gray-800 block truncate">${escapeHTML(p.nombre)}</span>
-                    <span class="text-[10px] text-gray-500">Filtro: "${escapeHTML(p.keyword)}"</span>
+                    <span class="text-[10px] text-gray-500">Agrupación manual · Palabra clave: "${escapeHTML(p.keyword)}"</span>
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
-                    <button type="button" data-accion="actualizar-pasivo" data-id="${idAttr}" class="text-sky-600 hover:text-sky-800 hover:bg-sky-50 p-1.5 rounded-lg text-xs transition" title="Actualizar pasivo" aria-label="Actualizar pasivo">
+                    <button type="button" data-accion="actualizar-pasivo" data-id="${idAttr}" class="text-sky-600 hover:text-sky-800 hover:bg-sky-50 p-1.5 rounded-lg text-xs transition" title="Actualizar deuda" aria-label="Actualizar deuda">
                         <i class="fa-solid fa-arrows-rotate"></i>
                     </button>
-                    <button type="button" data-accion="editar-pasivo" data-id="${idAttr}" class="text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 p-1.5 rounded-lg text-xs transition" title="Editar pasivo" aria-label="Editar pasivo">
+                    <button type="button" data-accion="editar-pasivo" data-id="${idAttr}" class="text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 p-1.5 rounded-lg text-xs transition" title="Editar agrupación" aria-label="Editar agrupación">
                         <i class="fa-solid fa-pen-to-square"></i>
                     </button>
-                    <button type="button" data-accion="exportar-pasivo-excel" data-id="${idAttr}" class="text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 p-1.5 rounded-lg text-xs transition" title="Exportar pasivo a Excel" aria-label="Exportar pasivo a Excel">
+                    <button type="button" data-accion="exportar-pasivo-excel" data-id="${idAttr}" class="text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 p-1.5 rounded-lg text-xs transition" title="Exportar deuda a Excel" aria-label="Exportar deuda a Excel">
                         <i class="fa-solid fa-file-excel"></i>
                     </button>
-                    <button type="button" data-accion="eliminar-pasivo" data-id="${idAttr}" class="text-red-500 hover:text-red-700 hover:bg-red-50 p-1.5 rounded-lg text-xs transition" title="Eliminar pasivo" aria-label="Eliminar pasivo">
+                    <button type="button" data-accion="eliminar-pasivo" data-id="${idAttr}" class="text-red-500 hover:text-red-700 hover:bg-red-50 p-1.5 rounded-lg text-xs transition" title="Eliminar agrupación" aria-label="Eliminar agrupación">
                         <i class="fa-solid fa-trash-can"></i>
                     </button>
                 </div>
             </div>
             <div class="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-gray-200">
-                <div><span class="text-[10px] text-gray-500 block">Cuotas Pendientes</span><span class="font-mono font-bold">${calculo.cuotasRestantes} cuotas</span></div>
+                <div><span class="text-[10px] text-gray-500 block">Cuotas Pendientes</span><span class="font-mono font-bold">${calculo.cuotasRestantes} ${calculo.cuotasRestantes === 1 ? 'cuota' : 'cuotas'}</span></div>
                 <div class="text-right"><span class="text-[10px] text-gray-500 block">Deuda Total</span><span class="font-mono font-bold text-red-600 text-sm">${formatARS(calculo.totalDeuda)}</span></div>
             </div>
             <div class="text-[10px] p-2 rounded-lg ${alcanza ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}">
-                ${alcanza ? '✔ Saldo suficiente para precancelar.' : '⚠ Tu saldo no cubre la cancelación total.'}
+                ${alcanza ? '✔ Te alcanza el saldo actual para cancelar esta deuda hoy.' : '⚠ Tu saldo actual todavía no cubre el total de esta deuda.'}
             </div>
             ${bloqueExcluidosHTML}
             <div>
@@ -3438,6 +3628,36 @@ function renderizarListaPasivos(pasivos, saldoReal) {
         `;
         pasivosList.appendChild(div);
     });
+
+    if (autoOcultas.length > 0) {
+        const ocultasHTML = autoOcultas.map(d => {
+            const idAttr = escapeHTML(String(d.clave));
+            return `
+                <div class="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-lg border border-gray-200 text-xs">
+                    <div class="min-w-0 flex-1">
+                        <span class="font-semibold text-gray-700 block truncate">${escapeHTML(d.nombre)}</span>
+                        <span class="text-[10px] text-gray-500">${d.calculo.cuotasRestantes} ${d.calculo.cuotasRestantes === 1 ? 'cuota' : 'cuotas'} · ${formatARS(d.calculo.totalDeuda)}</span>
+                    </div>
+                    <button type="button" data-accion="restaurar-deuda-auto" data-id="${idAttr}" class="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-bold transition shrink-0" title="Volver a mostrar esta deuda" aria-label="Restaurar deuda">
+                        <i class="fa-solid fa-rotate-left"></i> Restaurar
+                    </button>
+                </div>
+            `;
+        }).join('');
+
+        const seccionOcultas = document.createElement('div');
+        seccionOcultas.className = 'pt-2 border-t border-gray-200';
+        seccionOcultas.innerHTML = `
+            <button type="button" data-accion="toggle-deudas-ocultas" aria-expanded="${deudasOcultasExpandido ? 'true' : 'false'}" class="w-full flex items-center justify-between px-3 py-2 bg-gray-100 hover:bg-gray-200/70 rounded-xl text-xs font-bold text-gray-600 transition">
+                <span class="inline-flex items-center gap-1.5"><i class="fa-solid fa-eye-slash"></i> Deudas ocultas (${autoOcultas.length})</span>
+                <span data-deudas-ocultas-icono class="text-[10px] text-gray-500">${deudasOcultasExpandido ? '▲' : '▼'}</span>
+            </button>
+            <div data-deudas-ocultas-lista class="${deudasOcultasExpandido ? '' : 'hidden'} mt-2 space-y-2">
+                ${ocultasHTML}
+            </div>
+        `;
+        pasivosList.appendChild(seccionOcultas);
+    }
 }
 
 // 5.B.9. Renderizar tabla anual
@@ -3560,6 +3780,11 @@ export function renderizarTodo() {
         paso = 'compras';
         if (document.getElementById('tab-compras')?.classList.contains('active')) {
             renderizarCompras();
+        }
+
+        paso = 'compartidos';
+        if (document.getElementById('tab-compartidos')?.classList.contains('active')) {
+            renderizarCompartidos();
         }
 
         paso = 'instructivos';
@@ -3708,6 +3933,26 @@ window.toggleAcordeonCompra = toggleAcordeonCompra;
 window.expandirTodasCompras = expandirTodasCompras;
 window.contraerTodasCompras = contraerTodasCompras;
 window.poblarSelectCategorias = poblarSelectCategorias;
+window.renderizarCompartidos = renderizarCompartidos;
+window.abrirModalContactoCompartido = abrirModalContactoCompartido;
+window.cerrarModalContactoCompartido = cerrarModalContactoCompartido;
+window.guardarContactoCompartido = guardarContactoCompartido;
+window.eliminarContactoCompartido = eliminarContactoCompartido;
+window.abrirModalGrupoCompartido = abrirModalGrupoCompartido;
+window.cerrarModalGrupoCompartido = cerrarModalGrupoCompartido;
+window.guardarGrupoCompartido = guardarGrupoCompartido;
+window.eliminarGrupoCompartido = eliminarGrupoCompartido;
+window.seleccionarGrupoCompartido = seleccionarGrupoCompartido;
+window.abrirFormGastoCompartido = abrirFormGastoCompartido;
+window.cerrarFormGastoCompartido = cerrarFormGastoCompartido;
+window.actualizarParticipantesFormGasto = actualizarParticipantesFormGasto;
+window.actualizarPreviewRepartoCompartido = actualizarPreviewRepartoCompartido;
+window.guardarGastoCompartido = guardarGastoCompartido;
+window.eliminarMovimientoCompartido = eliminarMovimientoCompartido;
+window.abrirModalSaldarDeuda = abrirModalSaldarDeuda;
+window.cerrarModalSaldarDeuda = cerrarModalSaldarDeuda;
+window.confirmarSaldarDeuda = confirmarSaldarDeuda;
+window.compartirLiquidacionWhatsApp = compartirLiquidacionWhatsApp;
 window.renderizarInstructivos = renderizarInstructivos;
 window.filtrarInstructivos = filtrarInstructivos;
 window.limpiarBusquedaInstructivos = limpiarBusquedaInstructivos;

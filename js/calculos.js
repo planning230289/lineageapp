@@ -15,7 +15,9 @@ import { db } from './db.js';
 import {
     calcularNetoDesde,
     calcularGastosDesde,
-    calcularPasivoDesde
+    calcularPasivoDesde,
+    calcularFlujoCompartidosDesde,
+    detectarDeudasAutomaticas
 } from './calculos/nucleo.js';
 
 export { formatARS } from './utils/formato.js';
@@ -26,7 +28,9 @@ export {
     esPagado,
     mesDesplazado,
     valorCalculadoIngreso,
-    mapaValoresIngreso
+    mapaValoresIngreso,
+    extraerNombreBaseCuota,
+    detectarDeudasAutomaticas
 } from './calculos/nucleo.js';
 // Helpers de cuota/slug para los planes de cuotas. Se definen en
 // version.js (la migración 14 los necesita y version.js no puede
@@ -61,6 +65,23 @@ export function calcularGastosMes(mes) {
  */
 export function calcularPasivoPorKeyword(keyword, excluidos = []) {
     return calcularPasivoDesde(db.gastos || {}, keyword, excluidos);
+}
+
+/**
+ * Deudas en cuotas detectadas automáticamente que no están cubiertas por reglas manuales.
+ * @returns {Array}
+ */
+export function obtenerDeudasAutomaticas() {
+    return detectarDeudasAutomaticas(db.gastos || {}, db.pasivos || [], db.pasivosAutoPrefs || {});
+}
+
+/**
+ * Impacto neto en caja del mes por movimientos de gastos compartidos.
+ * @param {string} mes "YYYY-MM"
+ * @returns {{adelantosMes:number, cobrosMes:number, pagosLiquidacionMes:number, miParteMes:number, impactoCajaMes:number}}
+ */
+export function calcularFlujoCompartidosMes(mes) {
+    return calcularFlujoCompartidosDesde(db.compartidos || {}, mes);
 }
 
 /**

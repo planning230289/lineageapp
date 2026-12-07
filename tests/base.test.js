@@ -30,7 +30,7 @@ describe('crearBaseVacia', () => {
     it('debe traer todas las claves que el render espera', () => {
         const base = crearBaseVacia(MES);
         expect(Object.keys(base).sort()).toEqual(
-            ['deseos', 'dolar', 'gastos', 'ingresos', 'mesActivo', 'pasivos', 'version']
+            ['compartidos', 'deseos', 'dolar', 'gastos', 'ingresos', 'mesActivo', 'pasivos', 'version']
         );
     });
 

@@ -39,6 +39,7 @@ rules_version = '2';
 //         - compras: list (opcional, <= 2000 elementos)
 //         - comprasCategorias: list (opcional, <= 200 elementos)
 //         - ahorrosAcumuladosManuales: map | null (opcional, <= 300 claves si es mapa)
+//         - compartidos: map | null (opcional, solo claves opcionales: contactos [list <= 200], grupos [list <= 100], movimientos [list <= 2000])
 //         - uid: string (opcional, si existe debe coincidir con request.auth.uid)
 //
 // 2. Subcolección: finanzas_usuarios/{uid}/backups
@@ -100,6 +101,19 @@ service cloud.firestore {
              data.timestamp is number && data.timestamp > 0;
     }
 
+    // Valida la estructura opcional `compartidos` dentro de un documento estándar,
+    // permitiendo únicamente las claves opcionales esperadas y acotando tamaños
+    // de listas contra agotamiento de recursos.
+    function esCompartidosValido(compartidos) {
+      return compartidos == null || (
+        compartidos is map &&
+        compartidos.keys().hasOnly(['contactos', 'grupos', 'movimientos']) &&
+        (!('contactos' in compartidos) || (compartidos.contactos is list && compartidos.contactos.size() <= 200)) &&
+        (!('grupos' in compartidos) || (compartidos.grupos is list && compartidos.grupos.size() <= 100)) &&
+        (!('movimientos' in compartidos) || (compartidos.movimientos is list && compartidos.movimientos.size() <= 2000))
+      );
+    }
+
     // Valida el documento estándar sanitizado para usuarios sin cifrado,
     // preservando retrocompatibilidad con respaldos heredados y acotando
     // tamaños de mapas y listas contra agotamiento de recursos.
@@ -118,7 +132,8 @@ service cloud.firestore {
              (!('pasivos' in data) || (data.pasivos is list && data.pasivos.size() <= 500)) &&
              (!('compras' in data) || (data.compras is list && data.compras.size() <= 2000)) &&
              (!('comprasCategorias' in data) || (data.comprasCategorias is list && data.comprasCategorias.size() <= 200)) &&
-             (!('ahorrosAcumuladosManuales' in data) || data.ahorrosAcumuladosManuales == null || (data.ahorrosAcumuladosManuales is map && data.ahorrosAcumuladosManuales.size() <= 300));
+             (!('ahorrosAcumuladosManuales' in data) || data.ahorrosAcumuladosManuales == null || (data.ahorrosAcumuladosManuales is map && data.ahorrosAcumuladosManuales.size() <= 300)) &&
+             (!('compartidos' in data) || esCompartidosValido(data.compartidos));
     }
 
     // Validador unificado del payload `docParaGuardar` (cifrado o estándar).

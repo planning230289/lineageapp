@@ -61,6 +61,7 @@ provider.setCustomParameters({ prompt: 'select_account' });
 export let db = crearBaseVacia();
 db.compras = [];
 db.comprasCategorias = [];
+db.pasivosAutoPrefs = { confirmados: [], ocultos: [] };
 
 // Fuente única de verdad para el candado nubeListaParaUid y la guardia anti-borrado
 const controlPersistencia = crearControlPersistencia();
@@ -119,7 +120,11 @@ function limpiarClavesComprasLocales(uid = null) {
 
 function reiniciarDbEnMemoria() {
     Object.keys(db).forEach((k) => delete db[k]);
-    Object.assign(db, crearBaseVacia(), { compras: [], comprasCategorias: [] });
+    Object.assign(db, crearBaseVacia(), {
+        compras: [],
+        comprasCategorias: [],
+        pasivosAutoPrefs: { confirmados: [], ocultos: [] }
+    });
 }
 
 function reemplazarDbEnMemoria(nuevaBase) {
@@ -127,6 +132,17 @@ function reemplazarDbEnMemoria(nuevaBase) {
     Object.assign(db, nuevaBase);
     db.compras = Array.isArray(db.compras) ? db.compras : [];
     db.comprasCategorias = Array.isArray(db.comprasCategorias) ? db.comprasCategorias : [];
+    const prefs = db.pasivosAutoPrefs && typeof db.pasivosAutoPrefs === 'object' && !Array.isArray(db.pasivosAutoPrefs)
+        ? db.pasivosAutoPrefs
+        : {};
+    db.pasivosAutoPrefs = {
+        confirmados: Array.isArray(prefs.confirmados)
+            ? prefs.confirmados.filter(c => typeof c === 'string' && c.trim() !== '').map(c => c.trim())
+            : [],
+        ocultos: Array.isArray(prefs.ocultos)
+            ? prefs.ocultos.filter(c => typeof c === 'string' && c.trim() !== '').map(c => c.trim())
+            : []
+    };
 }
 
 /**

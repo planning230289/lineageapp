@@ -30,7 +30,7 @@
    ========================================================= */
 
 /** Versión del código, visible para la persona. */
-export const APP_VERSION = '15.14.1';
+export const APP_VERSION = '15.15.0';
 
 /**
  * Versión de la forma de los datos.
@@ -43,7 +43,7 @@ export const APP_VERSION = '15.14.1';
  * escribir esas sería inventar una historia que no está
  * registrada.
  */
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 /* =========================================================
    HELPERS DE CUOTAS Y SLUG
@@ -273,6 +273,19 @@ export const MIGRACIONES = {
                 }
             }
         }
+    },
+
+    // Migración 15: inicializa el espacio de datos para Gastos Compartidos
+    // (contactos, grupos y movimientos) de forma idempotente sin pisar datos.
+    15: (base) => {
+        if (!esObjetoPlano(base)) return;
+        if (!esObjetoPlano(base.compartidos)) {
+            base.compartidos = { contactos: [], grupos: [], movimientos: [] };
+            return;
+        }
+        if (!Array.isArray(base.compartidos.contactos)) base.compartidos.contactos = [];
+        if (!Array.isArray(base.compartidos.grupos)) base.compartidos.grupos = [];
+        if (!Array.isArray(base.compartidos.movimientos)) base.compartidos.movimientos = [];
     }
 };
 

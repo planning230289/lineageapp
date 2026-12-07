@@ -367,3 +367,247 @@ export function calcularPasivoDesde(gastosPorMes, keyword, excluidos = []) {
 
     return { totalDeuda, cuotasRestantes, detallePorMes };
 }
+
+const PATRONES_SUFIJO_CUOTA = [
+    /\s*\(\s*cuota\s+\d+\s*(?:\/|de)\s*\d+\s*\)\s*$/i,
+    /\s*\(\s*\d+\s*\/\s*\d+\s*\)\s*$/i,
+    /\s+cuota\s+\d+\s*(?:\/|de)\s*\d+\s*$/i,
+    /(?:\s+-\s*|\s+)\d{1,2}\s*\/\s*\d{1,2}\s*$/i
+];
+
+/**
+ * Extrae el nombre base de un concepto de cuota eliminando sufijos
+ * numéricos habituales como "(Cuota 2/6)", "(2/6)", "cuota 2 de 6" o "- 2/6".
+ *
+ * @param {*} concepto
+ * @returns {string}
+ */
+export function extraerNombreBaseCuota(concepto) {
+    if (typeof concepto !== 'string') return '';
+    const original = concepto.trim();
+    if (!original) return '';
+
+    let limpio = original;
+    for (const patron of PATRONES_SUFIJO_CUOTA) {
+        limpio = limpio.replace(patron, '').trim();
+    }
+
+    const colapsado = limpio.replace(/\s+/g, ' ').trim();
+    return colapsado || original.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Detecta y agrupa automáticamente cuotas impagas que no estén cubiertas
+ * por ninguna regla manual de pasivos, evitando duplicados.
+ *
+ * @param {Object} gastosPorMes Mapa { 'YYYY-MM': Array<Gasto> }
+ * @param {Array<Object>} [reglasManuales=[]] Reglas manuales de db.pasivos
+ * @param {{confirmados?: Array<string>, ocultos?: Array<string>}} [prefs={}]
+ * @returns {Array<{
+ *   clave: string,
+ *   origen: 'auto',
+ *   nombre: string,
+ *   estado: 'nueva'|'confirmada'|'oculta',
+ *   calculo: { totalDeuda: number, cuotasRestantes: number, detallePorMes: Array }
+ * }>}
+ */
+export function detectarDeudasAutomaticas(gastosPorMes, reglasManuales = [], prefs = {}) {
+    const meses = gastosPorMes && typeof gastosPorMes === 'object' ? gastosPorMes : {};
+    const reglas = Array.isArray(reglasManuales) ? reglasManuales : [];
+
+    const reglasPreparadas = reglas
+        .map((regla) => {
+            if (!regla || typeof regla !== 'object') return null;
+            const claveKw = normalizarTexto(regla.keyword);
+            if (!claveKw) return null;
+            const excluidosSet = new Set(
+                Array.isArray(regla.excluidos)
+                    ? regla.excluidos
+                        .filter(id => (typeof id === 'string' || typeof id === 'number') && String(id) !== '')
+                        .map(id => String(id))
+                    : []
+            );
+            return { claveKw, excluidosSet };
+        })
+        .filter(Boolean);
+
+    const confirmadosSet = new Set(
+        Array.isArray(prefs?.confirmados)
+            ? prefs.confirmados.filter(c => typeof c === 'string' && c.trim() !== '').map(c => c.trim())
+            : []
+    );
+    const ocultosSet = new Set(
+        Array.isArray(prefs?.ocultos)
+            ? prefs.ocultos.filter(c => typeof c === 'string' && c.trim() !== '').map(c => c.trim())
+            : []
+    );
+
+    const grupos = new Map();
+    const mesesOrdenados = Object.keys(meses).sort((a, b) => a.localeCompare(b));
+
+    for (const mesKey of mesesOrdenados) {
+        const lista = Array.isArray(meses[mesKey]) ? meses[mesKey] : [];
+
+        for (const g of lista) {
+            if (!g) continue;
+            if (normalizarCategoria(g.categoria) !== 'cuotas') continue;
+            if (esPagado(g)) continue;
+
+            const conceptoNorm = normalizarTexto(g.concepto);
+            const gastoIdStr = (typeof g.id === 'string' || typeof g.id === 'number') && String(g.id) !== ''
+                ? String(g.id)
+                : null;
+
+            const cubiertoPorManual = reglasPreparadas.some((r) => {
+                if (!conceptoNorm.includes(r.claveKw)) return false;
+                if (gastoIdStr !== null && r.excluidosSet.has(gastoIdStr)) return false;
+                return true;
+            });
+            if (cubiertoPorManual) continue;
+
+            const base = extraerNombreBaseCuota(g.concepto);
+            const tieneGrupoId = (typeof g.grupoId === 'string' || typeof g.grupoId === 'number')
+                && String(g.grupoId).trim() !== '';
+            const clave = tieneGrupoId
+                ? `grupo:${String(g.grupoId).trim()}`
+                : `concepto:${normalizarTexto(base) || 'sin-concepto'}`;
+
+            let grupo = grupos.get(clave);
+            if (!grupo) {
+                const nombreInicial = base || (typeof g.concepto === 'string' && g.concepto.trim()) || 'Deuda sin nombre';
+                grupo = {
+                    clave,
+                    nombre: nombreInicial,
+                    totalDeuda: 0,
+                    cuotasRestantes: 0,
+                    mesesMap: new Map()
+                };
+                grupos.set(clave, grupo);
+            } else if (!grupo.nombre || grupo.nombre === 'Deuda sin nombre') {
+                const candidato = base || (typeof g.concepto === 'string' ? g.concepto.trim() : '');
+                if (candidato) grupo.nombre = candidato;
+            }
+
+            const monto = aNumero(g.monto);
+            grupo.totalDeuda += monto;
+            grupo.cuotasRestantes += 1;
+
+            let mesDetalle = grupo.mesesMap.get(mesKey);
+            if (!mesDetalle) {
+                mesDetalle = {
+                    mes: mesKey,
+                    subtotal: 0,
+                    cantidad: 0,
+                    items: []
+                };
+                grupo.mesesMap.set(mesKey, mesDetalle);
+            }
+            mesDetalle.subtotal += monto;
+            mesDetalle.cantidad += 1;
+            mesDetalle.items.push({
+                id: g.id,
+                concepto: g.concepto || '',
+                monto
+            });
+        }
+    }
+
+    const resultado = [];
+    for (const grupo of grupos.values()) {
+        const estado = ocultosSet.has(grupo.clave)
+            ? 'oculta'
+            : (confirmadosSet.has(grupo.clave) ? 'confirmada' : 'nueva');
+        resultado.push({
+            clave: grupo.clave,
+            origen: 'auto',
+            nombre: grupo.nombre,
+            estado,
+            calculo: {
+                totalDeuda: grupo.totalDeuda,
+                cuotasRestantes: grupo.cuotasRestantes,
+                detallePorMes: Array.from(grupo.mesesMap.values())
+            }
+        });
+    }
+
+    resultado.sort((a, b) => {
+        if (b.calculo.totalDeuda !== a.calculo.totalDeuda) {
+            return b.calculo.totalDeuda - a.calculo.totalDeuda;
+        }
+        return a.nombre.localeCompare(b.nombre);
+    });
+
+    return resultado;
+}
+
+/* ---------- Gastos Compartidos (flujo de caja) ---------- */
+
+/**
+ * Calcula el impacto neto en caja del mes debido a gastos compartidos:
+ * - Si yo pagué un gasto compartido, adelanté (montoTotal - miParte) => sale de mi caja (-).
+ * - Si recibí una liquidación (paraId === 'yo') => entra a mi caja (+).
+ * - Si pagué una liquidación (deId === 'yo') => sale de mi caja (-).
+ *
+ * `impactoCajaMes = cobrosMes - pagosLiquidacionMes - adelantosMes`
+ *
+ * @param {Object} compartidos { contactos, grupos, movimientos }
+ * @param {string} mes "YYYY-MM"
+ * @returns {{
+ *   adelantosMes: number,
+ *   cobrosMes: number,
+ *   pagosLiquidacionMes: number,
+ *   miParteMes: number,
+ *   impactoCajaMes: number
+ * }}
+ */
+export function calcularFlujoCompartidosDesde(compartidos, mes) {
+    const movimientos = Array.isArray(compartidos?.movimientos) ? compartidos.movimientos : [];
+    const mesObjetivo = typeof mes === 'string' ? mes.trim() : '';
+    const ID_YO = 'yo';
+
+    let adelantosC = 0;
+    let cobrosC = 0;
+    let pagosLiqC = 0;
+    let miParteC = 0;
+
+    for (const mov of movimientos) {
+        if (!mov || typeof mov !== 'object') continue;
+        const mesMov = typeof mov.mes === 'string' && /^\d{4}-\d{2}$/.test(mov.mes.trim())
+            ? mov.mes.trim()
+            : (typeof mov.fecha === 'string' && /^\d{4}-\d{2}/.test(mov.fecha.trim()) ? mov.fecha.trim().slice(0, 7) : '');
+        if (mesObjetivo && mesMov !== mesObjetivo) continue;
+
+        if (mov.tipo === 'liquidacion') {
+            const montoC = Math.max(0, Math.round(aNumero(mov.monto ?? mov.montoTotal) * 100));
+            if (mov.paraId === ID_YO) cobrosC += montoC;
+            if (mov.deId === ID_YO) pagosLiqC += montoC;
+            continue;
+        }
+
+        const montoTotalC = Math.max(0, Math.round(aNumero(mov.montoTotal ?? mov.monto) * 100));
+        let miParteMovC = 0;
+        if (Array.isArray(mov.partes)) {
+            const pYo = mov.partes.find((p) => p && (p.participanteId === ID_YO || p.id === ID_YO));
+            if (pYo) miParteMovC = Math.max(0, Math.round(aNumero(pYo.monto) * 100));
+        } else if (mov.partes && typeof mov.partes === 'object') {
+            miParteMovC = Math.max(0, Math.round(aNumero(mov.partes[ID_YO]) * 100));
+        }
+
+        miParteC += miParteMovC;
+        if ((mov.pagadorId || ID_YO) === ID_YO) {
+            const adelantoC = Math.max(0, montoTotalC - miParteMovC);
+            adelantosC += adelantoC;
+        }
+    }
+
+    const impactoC = cobrosC - pagosLiqC - adelantosC;
+    const aPesos = (c) => (c === 0 ? 0 : Math.round(c) / 100);
+
+    return {
+        adelantosMes: aPesos(adelantosC),
+        cobrosMes: aPesos(cobrosC),
+        pagosLiquidacionMes: aPesos(pagosLiqC),
+        miParteMes: aPesos(miParteC),
+        impactoCajaMes: aPesos(impactoC)
+    };
+}

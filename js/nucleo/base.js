@@ -31,7 +31,8 @@ export function crearBaseVacia(mesActivo) {
         ingresos: {},
         gastos: {},
         deseos: [],
-        pasivos: []
+        pasivos: [],
+        compartidos: { contactos: [], grupos: [], movimientos: [] }
     };
 }
 
@@ -83,6 +84,27 @@ export function normalizarBase(data, basePorDefecto = {}) {
     resultado.pasivos = Array.isArray(base.pasivos) ? base.pasivos : [];
     resultado.compras = Array.isArray(base.compras) ? base.compras : (Array.isArray(porDefecto.compras) ? porDefecto.compras : []);
     resultado.comprasCategorias = Array.isArray(base.comprasCategorias) ? base.comprasCategorias : (Array.isArray(porDefecto.comprasCategorias) ? porDefecto.comprasCategorias : []);
+
+    const compFuente = esObjeto(base.compartidos)
+        ? base.compartidos
+        : (esObjeto(porDefecto.compartidos) ? porDefecto.compartidos : {});
+    resultado.compartidos = {
+        contactos: Array.isArray(compFuente.contactos) ? compFuente.contactos : [],
+        grupos: Array.isArray(compFuente.grupos) ? compFuente.grupos : [],
+        movimientos: Array.isArray(compFuente.movimientos) ? compFuente.movimientos : []
+    };
+
+    const prefsFuente = esObjeto(base.pasivosAutoPrefs)
+        ? base.pasivosAutoPrefs
+        : (esObjeto(porDefecto.pasivosAutoPrefs) ? porDefecto.pasivosAutoPrefs : {});
+    resultado.pasivosAutoPrefs = {
+        confirmados: Array.isArray(prefsFuente.confirmados)
+            ? prefsFuente.confirmados.filter(c => typeof c === 'string' && c.trim() !== '').map(c => c.trim())
+            : [],
+        ocultos: Array.isArray(prefsFuente.ocultos)
+            ? prefsFuente.ocultos.filter(c => typeof c === 'string' && c.trim() !== '').map(c => c.trim())
+            : []
+    };
 
     // H3: solo estampamos version si el dato de ORIGEN lo declaró.
     // Si el dato no traía version, no le ponemos la del default aún:
