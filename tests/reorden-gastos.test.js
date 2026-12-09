@@ -164,6 +164,7 @@ describe('reordenar gastos: subir / bajar / al principio / al final', () => {
         filtroEl = dom.window.document.getElementById('filtro-gastos');
 
         const piezas = [
+            extraerDeclaracion('filtroEstadoGastos'),
             extraerFuncion('textoFiltroGastos'),
             extraerFuncion('gastosQueCoincidenFiltro'),
             extraerFuncion('ordenarGastosParaVista'),
@@ -897,6 +898,7 @@ describe('moverGastoArrastrado: coloca en el orden visible', () => {
         filtroEl = dom.window.document.getElementById('filtro-gastos');
 
         const piezas = [
+            extraerDeclaracion('filtroEstadoGastos'),
             extraerFuncion('textoFiltroGastos'),
             extraerFuncion('gastosQueCoincidenFiltro'),
             extraerFuncion('ordenarGastosParaVista'),
@@ -1185,6 +1187,7 @@ describe('renderizarTodo: el fallo se ve y no se propaga', () => {
         dom = new JSDOM('<!doctype html><html><body></body></html>');
 
         const piezas = [
+            extraerDeclaracion('filtroEstadoGastos'),
             extraerFuncion('textoDeError'),
             extraerFuncion('textoFiltroGastos'),
             extraerFuncion('gastosQueCoincidenFiltro'),

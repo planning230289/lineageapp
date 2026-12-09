@@ -2068,9 +2068,32 @@ export function limpiarFiltroGastos() {
     const input = document.getElementById('filtro-gastos');
     if (input) {
         input.value = '';
-        renderizarTodo();
         input.focus();
     }
+    filtroEstadoGastos = 'todos';
+    renderizarTodo();
+}
+
+export function toggleFiltroEstadoGastos(estado) {
+    if ((estado !== 'pendientes' && estado !== 'pagados') || filtroEstadoGastos === estado) {
+        filtroEstadoGastos = 'todos';
+    } else {
+        filtroEstadoGastos = estado;
+    }
+
+    if (filtroEstadoGastos !== 'todos') {
+        const mes = obtenerMesActual();
+        const gastosMes = (db.gastos && db.gastos[mes]) || [];
+        const filtroTexto = textoFiltroGastos();
+        const coincidentes = gastosQueCoincidenFiltro(gastosMes, filtroTexto, filtroEstadoGastos);
+        ['fijos', 'unicos', 'cuotas'].forEach(cat => {
+            if (coincidentes.some(g => normalizarCategoria(g.categoria) === cat)) {
+                gastosExpandidos[cat] = true;
+            }
+        });
+    }
+
+    renderizarTodo();
 }
 
 export function accionReporteWpGastos() {
@@ -2451,6 +2474,7 @@ function renderizarTotalesGastos(ingCalc, gasCalc) {
 
 // 5.B.7. Renderizar lista de gastos por categoría (colapsable)
 let gastosExpandidos = { fijos: false, unicos: false, cuotas: false };
+let filtroEstadoGastos = 'todos'; // 'todos' | 'pendientes' | 'pagados'
 
 export function toggleGastosCategoria(categoria) {
     gastosExpandidos[categoria] = !gastosExpandidos[categoria];
@@ -2812,11 +2836,11 @@ function configurarDragDropGastos(listaContainer) {
  * @param {string} filtro Texto del buscador ya normalizado
  * @returns {Array<Object>|null} Propuesta, o null si no se puede
  */
-function armarInsercionVisible(lista, movido, referencia, ante, filtro) {
+function armarInsercionVisible(lista, movido, referencia, ante, filtro, filtroEstado = 'todos') {
     const resto = lista.filter(g => g !== movido);
     // El orden visible SIN el móvil: es contra este que se mide la
     // referencia, porque el móvil ya no está en la lista.
-    const visibles = ordenarGastosParaVista(resto, filtro);
+    const visibles = ordenarGastosParaVista(resto, filtro, filtroEstado);
     const posRef = visibles.indexOf(referencia);
     if (posRef === -1) return null;
 
@@ -2907,16 +2931,16 @@ async function moverGastoArrastrado(idOrigen, idDestino, e) {
     if (!mismoBloqueVisible(movido, destino)) return;
 
     const filtro = textoFiltroGastos();
-    const visibles = ordenarGastosParaVista(lista, filtro);
+    const visibles = ordenarGastosParaVista(lista, filtro, filtroEstadoGastos);
     // Si alguno de los dos no está en pantalla (filtrado, o categoría
     // que no se dibuja), no hay adónde moverlo que se note.
     if (visibles.indexOf(movido) === -1 || visibles.indexOf(destino) === -1) return;
 
     const propuesta = armarInsercionVisible(
-        lista, movido, destino, soltoEnMitadSuperior(e, targetEl), filtro
+        lista, movido, destino, soltoEnMitadSuperior(e, targetEl), filtro, filtroEstadoGastos
     );
 
-    if (!aplicarReordenVisible(lista, propuesta, visibles, filtro)) return;
+    if (!aplicarReordenVisible(lista, propuesta, visibles, filtro, filtroEstadoGastos)) return;
 
     replicarOrdenGastosHaciaAdelante(db.gastos, mes);
     guardarYRenderizar();
@@ -2951,7 +2975,7 @@ function textoFiltroGastos() {
 }
 
 /**
- * Gastos que pasan el filtro de texto del buscador.
+ * Gastos que pasan el filtro de texto del buscador y el filtro de estado.
  *
  * El filtrado vive acá, y no replicado en cada lugar, porque el
  * reordenamiento necesita exactamente el mismo criterio que el
@@ -2959,16 +2983,29 @@ function textoFiltroGastos() {
  *
  * @param {Array<Object>} gastos Lista del mes
  * @param {string} [filtroTexto] Texto ya normalizado (minúsculas)
+ * @param {'todos'|'pendientes'|'pagados'} [filtroEstado='todos'] Estado activo
  * @returns {Array<Object>} Copia filtrada (nunca el array original)
  */
-function gastosQueCoincidenFiltro(gastos, filtroTexto = '') {
+function gastosQueCoincidenFiltro(gastos, filtroTexto = '', filtroEstado = 'todos') {
     const lista = Array.isArray(gastos) ? gastos : [];
     const texto = (filtroTexto || '').trim();
-    if (!texto) return lista.slice();
+    if (!texto && filtroEstado === 'todos') return lista.slice();
     // Se exige que concepto sea string y que el gasto exista: con
     // un elemento null en la lista, el filter original reventaba
     // con un TypeError y se llevaba puesto medio render.
-    return lista.filter(g => !!g && typeof g.concepto === 'string' && g.concepto.toLowerCase().includes(texto));
+    return lista.filter(g => {
+        if (!g) return false;
+        if (texto && (typeof g.concepto !== 'string' || !g.concepto.toLowerCase().includes(texto))) {
+            return false;
+        }
+        if (filtroEstado === 'pendientes') {
+            return !g.desestimado && !g.pasado && !esPagado(g);
+        }
+        if (filtroEstado === 'pagados') {
+            return !g.desestimado && !g.pasado && esPagado(g);
+        }
+        return true;
+    });
 }
 
 /**
@@ -2994,10 +3031,11 @@ function gastosQueCoincidenFiltro(gastos, filtroTexto = '') {
  *
  * @param {Array<Object>} gastos Lista del mes, en orden de array
  * @param {string} [filtroTexto] Texto ya normalizado (minúsculas)
+ * @param {'todos'|'pendientes'|'pagados'} [filtroEstado='todos'] Estado activo
  * @returns {Array<Object>} Los mismos objetos, en orden de pantalla
  */
-function ordenarGastosParaVista(gastos, filtroTexto = '') {
-    const visibles = gastosQueCoincidenFiltro(gastos, filtroTexto);
+function ordenarGastosParaVista(gastos, filtroTexto = '', filtroEstado = 'todos') {
+    const visibles = gastosQueCoincidenFiltro(gastos, filtroTexto, filtroEstado);
 
     // Mismo comparador de estado que usaba el render: pasados
     // primero al final, y dentro de ellos los pagados al final.
@@ -3050,10 +3088,10 @@ function mismoBloqueVisible(a, b) {
  * @param {string} filtro Texto del buscador ya normalizado
  * @returns {boolean} true si se aplicó el cambio
  */
-function aplicarReordenVisible(lista, propuesta, visibles, filtro) {
+function aplicarReordenVisible(lista, propuesta, visibles, filtro, filtroEstado = 'todos') {
     if (!propuesta) return false;
 
-    const ordenPropuesto = ordenarGastosParaVista(propuesta, filtro);
+    const ordenPropuesto = ordenarGastosParaVista(propuesta, filtro, filtroEstado);
     if (ordenPropuesto.length === visibles.length
         && ordenPropuesto.every((g, i) => g === visibles[i])) {
         return false;
@@ -3110,7 +3148,7 @@ function moverGastoEnOrdenVisible(id, modo) {
     if (!movido) return false; // id inexistente: no lanza, no cambia nada
 
     const filtro = textoFiltroGastos();
-    const visibles = ordenarGastosParaVista(lista, filtro);
+    const visibles = ordenarGastosParaVista(lista, filtro, filtroEstadoGastos);
     const pos = visibles.indexOf(movido);
     if (pos === -1) return false; // no se ve en pantalla (filtrado o sin categoría)
 
@@ -3143,7 +3181,7 @@ function moverGastoEnOrdenVisible(id, modo) {
     const referencia = visibles[destino];
     const propuesta = armarMovimientoSimple(lista, movido, referencia, modo === 'bajar' || modo === 'final');
 
-    if (!aplicarReordenVisible(lista, propuesta, visibles, filtro)) return false;
+    if (!aplicarReordenVisible(lista, propuesta, visibles, filtro, filtroEstadoGastos)) return false;
 
     replicarOrdenGastosHaciaAdelante(db.gastos, mes);
     return true;
@@ -3809,8 +3847,28 @@ export function renderizarTodo() {
         const btnLimpiar = document.getElementById('btn-limpiar-filtro');
         const badgeEl = document.getElementById('filtro-total-badge');
 
-        if (filtroTexto && btnLimpiar) btnLimpiar.classList.remove('hidden');
+        if ((filtroTexto || filtroEstadoGastos !== 'todos') && btnLimpiar) btnLimpiar.classList.remove('hidden');
         else if (btnLimpiar) btnLimpiar.classList.add('hidden');
+
+        const cardPagado = document.getElementById('card-filtro-gastos-pagado');
+        if (cardPagado) {
+            const activo = filtroEstadoGastos === 'pagados';
+            cardPagado.setAttribute('aria-pressed', String(activo));
+            cardPagado.classList.toggle('ring-2', activo);
+            cardPagado.classList.toggle('ring-emerald-500', activo);
+            cardPagado.classList.toggle('bg-emerald-50/70', activo);
+            cardPagado.classList.toggle('bg-white', !activo);
+        }
+
+        const cardPendiente = document.getElementById('card-filtro-gastos-pendiente');
+        if (cardPendiente) {
+            const activo = filtroEstadoGastos === 'pendientes';
+            cardPendiente.setAttribute('aria-pressed', String(activo));
+            cardPendiente.classList.toggle('ring-2', activo);
+            cardPendiente.classList.toggle('ring-rose-500', activo);
+            cardPendiente.classList.toggle('bg-rose-50/70', activo);
+            cardPendiente.classList.toggle('bg-white', !activo);
+        }
 
         paso = 'gastos';
         let totalFiltrado = 0;
@@ -3822,14 +3880,14 @@ export function renderizarTodo() {
         // calcularGastosMes pero no se listan en ningún bloque). Es
         // el mismo criterio de siempre, así que el total sigue
         // coincidiendo con el del resumen.
-        gastosQueCoincidenFiltro(gastosMes, filtroTexto).forEach(g => { totalFiltrado += Number(g.monto || 0); });
+        gastosQueCoincidenFiltro(gastosMes, filtroTexto, filtroEstadoGastos).forEach(g => { totalFiltrado += Number(g.monto || 0); });
         if (badgeEl) badgeEl.innerText = `Total: ${formatARS(totalFiltrado)}`;
 
         // El orden de pantalla sale de ordenarGastosParaVista, la
         // misma función que usan los botones de subir/bajar y el
         // arrastre de filas. Antes estaba acá, escrito aparte, y ya
         // se había desfasado.
-        renderizarListaGastos(ordenarGastosParaVista(gastosMes, filtroTexto), gasCalc);
+        renderizarListaGastos(ordenarGastosParaVista(gastosMes, filtroTexto, filtroEstadoGastos), gasCalc);
         renderizarListaPasivos(db.pasivos || [], saldoReal);
 
         paso = 'deseos';
@@ -3955,6 +4013,7 @@ window.guardarEdicionPlanCuotas = guardarEdicionPlanCuotas;
 window.cancelarEdicionPlanCuotas = cancelarEdicionPlanCuotas;
 window.ejecutarRollOverDeudas = ejecutarRollOverDeudas;
 window.limpiarFiltroGastos = limpiarFiltroGastos;
+window.toggleFiltroEstadoGastos = toggleFiltroEstadoGastos;
 window.accionReporteWpGastos = accionReporteWpGastos;
 window.guardarReglaPasivo = guardarReglaPasivo;
 window.cancelarEdicionPasivo = cancelarEdicionPasivo;

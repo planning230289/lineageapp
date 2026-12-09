@@ -500,18 +500,18 @@
                         </span>
                         <strong id="gastos-tot-general" class="font-mono text-sm md:text-base font-extrabold text-gray-900 mt-1">$ 0,00</strong>
                     </div>
-                    <div class="bg-white rounded-2xl p-3 shadow-sm border border-emerald-200 flex flex-col justify-between">
+                    <button type="button" id="card-filtro-gastos-pagado" onclick="window.toggleFiltroEstadoGastos('pagados')" aria-pressed="false" title="Filtrar gastos pagados" class="bg-white rounded-2xl p-3 shadow-sm border border-emerald-200 flex flex-col justify-between text-left cursor-pointer transition hover:bg-emerald-50/40 active:scale-[0.98]">
                         <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 flex items-center gap-1.5">
                             <i class="fa-solid fa-circle-check text-emerald-600"></i> Pagado
                         </span>
                         <strong id="gastos-tot-pagado" class="font-mono text-sm md:text-base font-extrabold text-emerald-700 mt-1">$ 0,00</strong>
-                    </div>
-                    <div class="bg-white rounded-2xl p-3 shadow-sm border border-rose-200 flex flex-col justify-between">
+                    </button>
+                    <button type="button" id="card-filtro-gastos-pendiente" onclick="window.toggleFiltroEstadoGastos('pendientes')" aria-pressed="false" title="Filtrar gastos pendientes" class="bg-white rounded-2xl p-3 shadow-sm border border-rose-200 flex flex-col justify-between text-left cursor-pointer transition hover:bg-rose-50/40 active:scale-[0.98]">
                         <span class="text-[10px] font-bold uppercase tracking-wider text-rose-600 flex items-center gap-1.5">
                             <i class="fa-solid fa-clock text-rose-500"></i> Pendiente
                         </span>
                         <strong id="gastos-tot-pendiente" class="font-mono text-sm md:text-base font-extrabold text-rose-600 mt-1">$ 0,00</strong>
-                    </div>
+                    </button>
                     <div class="col-span-2 sm:col-span-1 bg-white rounded-2xl p-3 shadow-sm border border-emerald-200 flex flex-col justify-between">
                         <span class="text-[10px] font-bold uppercase tracking-wider text-gray-500 flex items-center gap-1.5">
                             <i class="fa-solid fa-wallet text-emerald-600"></i> Disponible hoy
